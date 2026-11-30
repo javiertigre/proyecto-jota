@@ -28,6 +28,67 @@ const normalizar = (s) => String(s || '')
   .replace(/[\u0300-\u036f]/g, '')
   .toLowerCase();
 
+// ===== Mensaje Capri (aviso de agenda de entregas por WhatsApp) =====
+const CELULAR_CAPRI = '77703484';
+
+// Fecha en mayúsculas para el mensaje: "MIERCOLES 25 DE NOVIEMBRE".
+const fechaParaMensaje = (iso) => {
+  const [y, m, d] = String(iso || hoyISO()).split('-').map(Number);
+  const fecha = new Date(y, m - 1, d);
+  const texto = DIAS[fecha.getDay()] + ' ' + d + ' DE ' + MESES[m - 1];
+  return normalizar(texto).toUpperCase();
+};
+
+const mensajeCapri = (iso) => `Buen día estimad@s caserit@s!!! ☺️☺️ Deseando a ustedes un excelente inicio de semana, que sea de bendición en sus fuentes laborales y éxitos en sus emprendimientos.
+
+ABRIMOS AGENDA de entregas Locales y Envíos al Interior, del día ${fechaParaMensaje(iso)}, escríbenos al interno 📲${CELULAR_CAPRI} para coordinar.
+
+Por favor sólo agenden, informen o coordinen las personas que realmente recogerán sus compritas caserit@s.,.. No nos hagan llevar en vano 🙏🏼
+
+El servicio de PAQUETERIA se deja en alrededores de los puntos de entrega, los códigos se enviarán por la tarde el dia de mañana 😉
+
+La agenda se cierra hoy a las 20:00,
+Tomen sus previsiones caserit@s, pasado el horario ya no podré alistar más pedidos.🙏🏼🙏🏼🙏🏼`;
+
+// Reduce fotos muy pesadas para que WhatsApp pueda compartirlas sin problemas.
+const prepararImagen = (file) => new Promise((resolver, rechazar) => {
+  if (!file || !/^image\//i.test(file.type || '')) {
+    rechazar(new Error('Selecciona un archivo de imagen.'));
+    return;
+  }
+  if (file.size <= 2.5 * 1024 * 1024) {
+    resolver(file);
+    return;
+  }
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  img.onload = () => {
+    const max = 1600;
+    const escala = Math.min(1, max / Math.max(img.width || max, img.height || max));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round((img.width || max) * escala));
+    canvas.height = Math.max(1, Math.round((img.height || max) * escala));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        rechazar(new Error('No se pudo procesar la imagen.'));
+        return;
+      }
+      const nombre = (file.name || 'imagen').replace(/\.[^.]+$/, '') + '.jpg';
+      resolver(new File([blob], nombre, { type: 'image/jpeg' }));
+    }, 'image/jpeg', 0.9);
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    rechazar(new Error('No se pudo abrir la imagen.'));
+  };
+  img.src = url;
+});
+
 const nombreCompleto = (c) => [c?.nombre, c?.apellido_paterno, c?.apellido_materno]
   .filter(Boolean)
   .join(' ');
@@ -57,6 +118,29 @@ const DESTINOS_INTERIOR = [
   'Trinidad', 'Cobija', 'Montero', 'Quillacollo', 'Sacaba', 'Riberalta',
   'Yacuiba', 'Villazón', 'Tupiza', 'Llallagua', 'Uyuni'
 ];
+
+// Paleta de colores para los puntos de entrega. Se asigna de forma estable
+// según el orden del listado de lugares (Lugares de Entrega).
+const COLORES_PUNTOS = [
+  { fondo: '#dcfce7', borde: '#86efac', solido: '#16a34a', texto: '#14532d' }, // verde
+  { fondo: '#dbeafe', borde: '#93c5fd', solido: '#2563eb', texto: '#1e3a8a' }, // azul
+  { fondo: '#ede9fe', borde: '#c4b5fd', solido: '#7c3aed', texto: '#4c1d95' }, // violeta
+  { fondo: '#fef3c7', borde: '#fcd34d', solido: '#d97706', texto: '#78350f' }, // ámbar
+  { fondo: '#fce7f3', borde: '#f9a8d4', solido: '#db2777', texto: '#831843' }, // rosa
+  { fondo: '#ccfbf1', borde: '#5eead4', solido: '#0d9488', texto: '#134e4a' }, // verde azulado
+  { fondo: '#ffedd5', borde: '#fdba74', solido: '#ea580c', texto: '#7c2d12' }, // naranja
+  { fondo: '#e0e7ff', borde: '#a5b4fc', solido: '#4f46e5', texto: '#312e81' }, // índigo
+  { fondo: '#ecfccb', borde: '#bef264', solido: '#65a30d', texto: '#365314' }, // lima
+  { fondo: '#ffe4e6', borde: '#fda4af', solido: '#e11d48', texto: '#881337' }, // rojo
+  { fondo: '#cffafe', borde: '#67e8f9', solido: '#0891b2', texto: '#164e63' }, // cian
+  { fondo: '#f3e8ff', borde: '#d8b4fe', solido: '#9333ea', texto: '#581c87' }  // púrpura
+];
+const COLOR_INTERIOR = { fondo: '#e0f2fe', borde: '#7dd3fc', solido: '#0284c7', texto: '#0c4a6e' };
+const COLOR_SIN_LUGAR = { fondo: '#f1f5f9', borde: '#cbd5e1', solido: '#64748b', texto: '#334155' };
+const COLOR_ALERTA = { fondo: '#fed7aa', borde: '#fdba74', solido: '#ea580c', texto: '#7c2d12' };
+// Colores reservados: 0 = Paquetería El Alto, 1 = Paquetería La Paz, 2 = Teleférico Morado, 4 = INFOCAL.
+// El resto de puntos usa los índices libres para que no se repitan colores.
+const INDICES_PUNTOS_LIBRES = [3, 5, 6, 7, 8, 9, 10, 11];
 
 const formVacio = (tipo = 'LP') => ({
   id: null,
@@ -89,6 +173,14 @@ export default function SolicitudesEntrega({ avisar }) {
   const [guardando, setGuardando] = useState(false);
   const [buscandoUbicacion, setBuscandoUbicacion] = useState(false);
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
+
+  // Mensaje Capri
+  const [mostrarMensaje, setMostrarMensaje] = useState(false);
+  const [fechaMensaje, setFechaMensaje] = useState(hoyISO());
+  const [mensajeTexto, setMensajeTexto] = useState(() => mensajeCapri(hoyISO()));
+  const [imagenMensaje, setImagenMensaje] = useState(null);
+  const [preparandoImagen, setPreparandoImagen] = useState(false);
+  const [enviandoMensaje, setEnviandoMensaje] = useState(false);
 
   async function cargar() {
     if (!fechaFiltro) {
@@ -177,6 +269,34 @@ export default function SolicitudesEntrega({ avisar }) {
     return '';
   };
 
+  // Color asignado a cada punto de entrega (el mismo del cuadro de conteo).
+  const indiceLugar = (id) => {
+    const i = lugares.findIndex((x) => String(x.id) === String(id));
+    return i >= 0 ? i : Math.abs(Number(id) || 0);
+  };
+  const colorDeLugar = (l) => {
+    const texto = normalizar([l?.lugar, l?.ciudad, l?.detalle].filter(Boolean).join(' '));
+    if (texto.includes('infocal')) return COLORES_PUNTOS[4]; // rosado
+    if (texto.includes('morado')) return COLORES_PUNTOS[2]; // morado (Teleférico Morado)
+    if (texto.includes('paqueteria')) {
+      if (texto.includes('el alto')) return COLORES_PUNTOS[0]; // verde
+      if (texto.includes('la paz')) return COLORES_PUNTOS[1]; // azul
+    }
+    // El resto de puntos usa los colores libres (sin repetir los reservados).
+    const i = indiceLugar(l.id);
+    return COLORES_PUNTOS[INDICES_PUNTOS_LIBRES[i % INDICES_PUNTOS_LIBRES.length]];
+  };
+
+  // Color de la fila del listado. Mantiene el naranja para deuda u observación;
+  // el resto de filas usan el color propio de su punto de entrega.
+  const colorFila = (r) => {
+    if (r.deuda || r.estado === 'D' || String(r.observacion || '').trim()) return COLOR_ALERTA;
+    const l = lugarRecogidaDe(r);
+    if (l) return colorDeLugar(l);
+    if (r.tipo === 'INT' || r.destino) return COLOR_INTERIOR;
+    return COLOR_SIN_LUGAR;
+  };
+
   const t = normalizar(busqueda.trim());
   const filtrados = registros.filter((r) => {
     if (filtroEstado && r.estado !== filtroEstado) return false;
@@ -197,6 +317,55 @@ export default function SolicitudesEntrega({ avisar }) {
   const total = filtrados.length;
   const pendientes = filtrados.filter((r) => r.estado !== 'E').length;
   const entregadas = filtrados.filter((r) => r.estado === 'E').length;
+
+  // Conteo de entregas por punto de entrega (según los filtros aplicados).
+  // Se agrupa por el id del lugar para diferenciar, por ejemplo,
+  // "Paquetería · La Paz" de "Paquetería · El Alto".
+  const conteoPorLugar = (() => {
+    const mapa = new Map();
+    const agregar = (clave, datos) => {
+      const actual = mapa.get(clave);
+      if (actual) {
+        actual.cantidad += 1;
+        return;
+      }
+      mapa.set(clave, { ...datos, cantidad: 1 });
+    };
+    filtrados.forEach((r) => {
+      const l = lugarRecogidaDe(r);
+      if (l) {
+        agregar('lugar-' + l.id, {
+          clave: 'lugar-' + l.id,
+          nombre: l.lugar || 'Punto de entrega',
+          ciudad: l.ciudad || '',
+          detalle: l.detalle || '',
+          color: colorDeLugar(l)
+        });
+      } else if (r.tipo === 'INT' || r.destino) {
+        const destino = r.destino || 'Sin destino';
+        agregar('int-' + normalizar(destino), {
+          clave: 'int-' + normalizar(destino),
+          nombre: 'Interior',
+          ciudad: destino,
+          detalle: '',
+          color: COLOR_INTERIOR
+        });
+      } else {
+        agregar('sin-lugar', {
+          clave: 'sin-lugar',
+          nombre: 'Sin lugar asignado',
+          ciudad: '',
+          detalle: '',
+          color: COLOR_SIN_LUGAR
+        });
+      }
+    });
+    return [...mapa.values()].sort((a, b) =>
+      b.cantidad - a.cantidad
+      || a.nombre.localeCompare(b.nombre, 'es', { numeric: true })
+      || a.ciudad.localeCompare(b.ciudad, 'es', { numeric: true })
+    );
+  })();
 
   const clientesOrdenados = [...clientes].sort((a, b) =>
     normalizar(nombreCompleto(a)).localeCompare(normalizar(nombreCompleto(b)), 'es', { numeric: true })
@@ -378,6 +547,100 @@ export default function SolicitudesEntrega({ avisar }) {
       await cargar();
     } catch (err) {
       avisar('error', err.message);
+    }
+  };
+
+  // ===== Mensaje Capri: aviso de agenda por WhatsApp =====
+  useEffect(() => () => {
+    if (imagenMensaje?.url) URL.revokeObjectURL(imagenMensaje.url);
+  }, [imagenMensaje]);
+
+  const abrirMensajeCapri = () => {
+    const f = fechaFiltro || hoyISO();
+    setFechaMensaje(f);
+    setMensajeTexto(mensajeCapri(f));
+    setMostrarMensaje(true);
+  };
+
+  const cambiarFechaMensaje = (valor) => {
+    setFechaMensaje(valor);
+    if (valor) setMensajeTexto(mensajeCapri(valor));
+  };
+
+  const cargarImagenMensaje = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    setPreparandoImagen(true);
+    try {
+      const listo = await prepararImagen(file);
+      const url = URL.createObjectURL(listo);
+      setImagenMensaje({ file: listo, url, nombre: listo.name || 'imagen.jpg' });
+    } catch (err) {
+      avisar('error', err.message);
+    } finally {
+      setPreparandoImagen(false);
+    }
+  };
+
+  const quitarImagenMensaje = () => setImagenMensaje(null);
+
+  const descargarArchivo = (blob, nombre) => {
+    const url = URL.createObjectURL(blob);
+    const enlace = document.createElement('a');
+    enlace.href = url;
+    enlace.download = nombre;
+    enlace.style.display = 'none';
+    document.body.appendChild(enlace);
+    enlace.click();
+    enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  };
+
+  const descargarImagenMensaje = () => {
+    if (!imagenMensaje?.file) {
+      avisar('error', 'Primero sube una imagen.');
+      return;
+    }
+    descargarArchivo(imagenMensaje.file, imagenMensaje.nombre || ('mensaje-capri-' + (fechaMensaje || hoyISO()) + '.jpg'));
+  };
+
+  const enviarMensajeCapri = async () => {
+    const texto = mensajeTexto.trim();
+    if (!texto) {
+      avisar('error', 'El mensaje está vacío.');
+      return;
+    }
+    const archivo = imagenMensaje?.file || null;
+    const nombreArchivo = imagenMensaje?.nombre || ('mensaje-capri-' + (fechaMensaje || hoyISO()) + '.jpg');
+    setEnviandoMensaje(true);
+    try {
+      // En móvil: compartir imagen + texto con el menú del sistema (WhatsApp).
+      if (archivo && navigator.canShare && navigator.canShare({ files: [archivo] })) {
+        try {
+          await navigator.share({ files: [archivo], text: texto, title: 'Mensaje Capri' });
+          setMostrarMensaje(false);
+          avisar('exito', 'Mensaje compartido. Elige WhatsApp y el contacto ' + CELULAR_CAPRI + '.');
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          // Si falla el compartir nativo, seguimos con el envío por enlace.
+        }
+      }
+      // En escritorio: descargar la imagen y abrir el chat con el texto listo.
+      if (archivo) descargarArchivo(archivo, nombreArchivo);
+      window.open('https://wa.me/591' + CELULAR_CAPRI + '?text=' + encodeURIComponent(texto), '_blank');
+      setMostrarMensaje(false);
+      avisar(
+        'exito',
+        archivo
+          ? 'Imagen descargada. En el chat de WhatsApp adjunta la imagen y envía el mensaje.'
+          : 'Se abrió el chat de WhatsApp con el mensaje listo para enviar.'
+      );
+    } catch (err) {
+      avisar('error', err.message);
+    } finally {
+      setEnviandoMensaje(false);
     }
   };
 
@@ -816,6 +1079,17 @@ export default function SolicitudesEntrega({ avisar }) {
               <small>Departamentos de Bolivia</small>
             </span>
           </button>
+          <button
+            type="button"
+            className="btn-modo-entrega msg-inactivo"
+            onClick={abrirMensajeCapri}
+          >
+            <span className="btn-ico">💬</span>
+            <span className="btn-txt">
+              <strong>Mensaje Capri</strong>
+              <small>Aviso de agenda por WhatsApp</small>
+            </span>
+          </button>
         </div>
 
         <div style={{ maxWidth: 420, margin: '10px 0 16px' }}>
@@ -1075,6 +1349,120 @@ export default function SolicitudesEntrega({ avisar }) {
         </div>
       )}
 
+      {mostrarMensaje && (
+        <div className="modal-fondo" onClick={() => { if (!enviandoMensaje) setMostrarMensaje(false); }}>
+          <div className="modal-entrega modal-mensaje-capri" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-entrega-cabecera">
+              <div>
+                <h2>💬 Mensaje Capri</h2>
+                <p className="sub">Aviso de agenda de entregas para enviar por WhatsApp</p>
+              </div>
+              <button
+                type="button"
+                className="modal-entrega-cerrar"
+                onClick={() => setMostrarMensaje(false)}
+                disabled={enviandoMensaje}
+                title="Cerrar ventana"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-entrega-cuerpo">
+              <div className="mensaje-destino">
+                <span className="destino-ico">📲</span>
+                <div>
+                  <strong>Enviar al celular {CELULAR_CAPRI}</strong>
+                  <small>WhatsApp · Capricornio Detalles</small>
+                </div>
+              </div>
+
+              <div className="grid-mensaje">
+                <div>
+                  <label>📅 Fecha de la agenda</label>
+                  <input
+                    type="date"
+                    value={fechaMensaje}
+                    onChange={(e) => cambiarFechaMensaje(e.target.value)}
+                  />
+                  <small className="hint">La fecha se actualiza dentro del mensaje.</small>
+                </div>
+                <div>
+                  <label>🖼️ Imagen que acompañará el mensaje</label>
+                  <label className={`subir-imagen${preparandoImagen ? ' cargando' : ''}`}>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={cargarImagenMensaje}
+                      disabled={preparandoImagen}
+                    />
+                    <span>
+                      {preparandoImagen
+                        ? '⏳ Procesando imagen...'
+                        : (imagenMensaje ? '🔄 Cambiar imagen' : '➕ Subir imagen')}
+                    </span>
+                  </label>
+                  {!imagenMensaje && (
+                    <small className="hint">Opcional: sin imagen se enviará solo el texto.</small>
+                  )}
+                </div>
+
+                {imagenMensaje && (
+                  <div className="vista-imagen-mensaje">
+                    <img src={imagenMensaje.url} alt="Imagen del mensaje" />
+                    <div className="vista-imagen-datos">
+                      <span>{imagenMensaje.nombre}</span>
+                      <button type="button" className="quitar-imagen" onClick={quitarImagenMensaje}>
+                        ✕ Quitar imagen
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="full">
+                  <label>💬 Mensaje</label>
+                  <textarea
+                    rows={13}
+                    value={mensajeTexto}
+                    onChange={(e) => setMensajeTexto(e.target.value)}
+                  />
+                  <small className="hint">Puedes editar el texto antes de enviarlo.</small>
+                </div>
+              </div>
+
+              <div className="form-acciones-responsive">
+                <button
+                  type="button"
+                  className="btn-enviar-wsp"
+                  onClick={enviarMensajeCapri}
+                  disabled={enviandoMensaje || preparandoImagen}
+                >
+                  {enviandoMensaje ? '⏳ Preparando envío...' : '📲 Enviar por WhatsApp'}
+                </button>
+                {imagenMensaje && (
+                  <button
+                    type="button"
+                    className="btn-cancelar"
+                    onClick={descargarImagenMensaje}
+                    disabled={enviandoMensaje}
+                  >
+                    ⬇️ Descargar imagen
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-cancelar"
+                  onClick={() => setMostrarMensaje(false)}
+                  disabled={enviandoMensaje}
+                >
+                  ✕ Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {fechaFiltro && (
         <div className="card">
           <h2>📋 Listado de entregas ({filtrados.length})</h2>
@@ -1085,6 +1473,44 @@ export default function SolicitudesEntrega({ avisar }) {
             <button type="button" className="btn-reporte btn-reporte-interior" onClick={imprimirReporteInterior}>
               🌎 Reporte Entregas al Interior
             </button>
+          </div>
+
+          {conteoPorLugar.length > 0 && (
+            <div className="conteo-lugares">
+              <div className="conteo-lugares-titulo">
+                📍 Entregas por punto de entrega
+                <small>Según los filtros aplicados</small>
+              </div>
+              <div className="conteo-lugares-grid">
+                {conteoPorLugar.map((c) => (
+                  <div
+                    key={c.clave}
+                    className="conteo-lugar"
+                    style={{ background: c.color.fondo, borderColor: c.color.borde }}
+                    title={c.detalle || c.nombre}
+                  >
+                    <div className="conteo-lugar-info">
+                      <span className="conteo-lugar-nombre" style={{ color: c.color.texto }}>
+                        {c.nombre}
+                      </span>
+                      {c.ciudad && (
+                        <small className="conteo-lugar-ciudad" style={{ color: c.color.texto }}>
+                          {c.ciudad}
+                        </small>
+                      )}
+                    </div>
+                    <strong className="conteo-lugar-num" style={{ background: c.color.solido }}>
+                      {c.cantidad}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="leyenda-colores-entregas">
+            <span><i className="naranja" />Naranja = deuda u observación</span>
+            <span className="leyenda-colores-nota">Cada fila usa el color de su punto de entrega.</span>
           </div>
           {cargando ? (
             <p className="empty">Cargando entregas...</p>
@@ -1108,7 +1534,13 @@ export default function SolicitudesEntrega({ avisar }) {
                 </thead>
                 <tbody>
                   {paginados.map((r) => (
-                    <tr key={r.id} className={r.estado === 'E' ? 'estado-E' : 'estado-P'}>
+                    <tr
+                      key={r.id}
+                      style={{
+                        background: colorFila(r).fondo,
+                        borderLeft: '5px solid ' + colorFila(r).solido
+                      }}
+                    >
                       <td data-label="Fecha">{r.fecha_entrega || '—'}</td>
                       <td data-label="Cliente">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1116,6 +1548,11 @@ export default function SolicitudesEntrega({ avisar }) {
                           {(r.tipo === 'INT' || r.destino) && (
                             <span style={{ fontSize: 10, background: '#ccfbf1', color: '#0f766e', padding: '1px 6px', borderRadius: 4, fontWeight: 700 }}>
                               INTERIOR
+                            </span>
+                          )}
+                          {r.deuda && (
+                            <span style={{ fontSize: 10, background: '#ffedd5', color: '#9a3412', padding: '1px 6px', borderRadius: 4, fontWeight: 700 }}>
+                              DEUDA
                             </span>
                           )}
                         </div>

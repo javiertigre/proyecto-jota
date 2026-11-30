@@ -250,6 +250,169 @@ button:disabled { opacity: .6; cursor: not-allowed; }
   opacity: 1;
 }
 
+/* Botón Mensaje Capri: ocupa toda la fila debajo de los dos botones de entrega */
+.btn-modo-entrega.msg-inactivo {
+  grid-column: 1 / -1;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+.btn-modo-entrega.msg-inactivo:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+/* ===== Modal Mensaje Capri ===== */
+.modal-mensaje-capri {
+  max-width: 720px;
+}
+.modal-mensaje-capri .grid-mensaje {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-top: 14px;
+}
+.modal-mensaje-capri .grid-mensaje > .full {
+  grid-column: 1 / -1;
+}
+.modal-mensaje-capri .grid-mensaje textarea {
+  min-height: 240px;
+  resize: vertical;
+  font-size: 14px;
+  line-height: 1.55;
+  font-family: inherit;
+}
+@media (max-width: 640px) {
+  .modal-mensaje-capri .grid-mensaje {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mensaje-destino {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(135deg, #ecfdf5, #f0f9ff);
+  border: 1px solid #bbf7d0;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.mensaje-destino .destino-ico {
+  font-size: 24px;
+  line-height: 1;
+}
+.mensaje-destino strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  color: #065f46;
+}
+.mensaje-destino small {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #047857;
+}
+
+.subir-imagen {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 14px;
+  margin: 0;
+  cursor: pointer;
+  border: 1.5px dashed #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  transition: all .15s ease;
+}
+.subir-imagen:hover {
+  background: #dbeafe;
+  border-color: #60a5fa;
+}
+.subir-imagen.cargando {
+  opacity: .7;
+  cursor: progress;
+}
+.subir-imagen input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.vista-imagen-mensaje {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px;
+}
+.vista-imagen-mensaje img {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 8px;
+}
+.vista-imagen-datos {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vista-imagen-datos span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.quitar-imagen {
+  width: auto;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 700;
+}
+.quitar-imagen:hover {
+  background: #fecaca;
+}
+
+.form-acciones-responsive .btn-enviar-wsp {
+  flex: 2 1 200px;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 800;
+  border-radius: 12px;
+  color: #fff;
+  background: var(--green);
+}
+.form-acciones-responsive .btn-enviar-wsp:hover {
+  background: var(--green-d);
+}
+.form-acciones-responsive .btn-enviar-wsp:disabled {
+  opacity: .65;
+  cursor: progress;
+}
+
 /* ===== Botones de reportes ===== */
 .btn-grupo-reportes {
   display: grid;
@@ -1131,4 +1294,104 @@ tr.fila-comprobada { background: #ecfdf5; }
   .splash-sub { letter-spacing: 0.16em; }
   .splash-marca { font-size: clamp(24px, 7.5vw, 48px); }
   .splash-continuar { padding: 12px 34px; font-size: 14px; }
+}
+
+/* ===== Colores de las filas del listado de entregas =====
+   El color de cada fila se aplica en línea desde el componente, con el mismo
+   color asignado a su punto de entrega en el conteo. */
+.leyenda-colores-entregas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+.leyenda-colores-entregas span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.leyenda-colores-entregas .leyenda-colores-nota {
+  color: var(--muted);
+  font-weight: 600;
+}
+.leyenda-colores-entregas i {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, .18);
+}
+.leyenda-colores-entregas i.naranja { background: #fed7aa; }
+
+/* ===== Conteo de entregas por lugar de recogida ===== */
+.conteo-lugares {
+  margin: 14px 0 4px;
+}
+.conteo-lugares-titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+.conteo-lugares-titulo small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.conteo-lugares-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+.conteo-lugar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+.conteo-lugar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.conteo-lugar-nombre {
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.conteo-lugar-ciudad {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  opacity: .85;
+  overflow-wrap: anywhere;
+}
+.conteo-lugar-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  flex: 0 0 auto;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .18);
 }

@@ -1502,6 +1502,30 @@ async function route(method, rawPath, body) {
       .order('created_at', { ascending: false })
       .limit(2000);
     if (error) throw new Error(esFaltaTabla(error) ? AVISO_TABLA_REGISTRO_ENTREGAS : error.message);
+    // Clientes con deuda: ventas en estado "D" (Deuda). Se usa para pintar la fila de naranja.
+    const normalizarTexto = (s) => String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+    const clavesDeuda = new Set();
+    const nombresDeuda = new Set();
+    try {
+      const { data: ventasDeuda } = await supabase
+        .from('ventas')
+        .select('celular_cliente, nombre_cliente, estado')
+        .eq('estado', 'D')
+        .limit(5000);
+      (ventasDeuda || []).forEach((v) => {
+        const clave = claveCelular(v.celular_cliente);
+        if (clave.length >= 7) clavesDeuda.add(clave);
+        const nombre = normalizarTexto(v.nombre_cliente);
+        if (nombre) nombresDeuda.add(nombre);
+      });
+    } catch {
+      // La deuda es informativa: si falla la consulta, el listado sigue funcionando.
+    }
     const normalizados = (data || []).map((r) => {
       let tipo = r.tipo;
       let destino = r.destino;
@@ -1514,7 +1538,11 @@ async function route(method, rawPath, body) {
           tipo = 'LP';
         }
       }
-      return { ...r, tipo, destino };
+      const clave = claveCelular(r.cliente_celular);
+      const nombre = normalizarTexto(r.cliente_nombre);
+      const deuda = (clave.length >= 7 && clavesDeuda.has(clave))
+        || (!!nombre && nombresDeuda.has(nombre));
+      return { ...r, tipo, destino, deuda };
     });
     return { items: normalizados };
   }
