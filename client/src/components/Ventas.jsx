@@ -240,19 +240,22 @@ export default function Ventas({ fardos, avisar }) {
     }
   };
 
-  // Cierra la deuda por completo y deja la venta en estado "Pendiente de Entrega".
+  // Cierra la deuda y deja la venta en estado "Pendiente de Entrega".
+  // Solo registra un abono si el usuario escribió un monto. Nunca genera un pago
+  // automático por el saldo completo para "igualar" el total de la venta.
   const cerrarDeuda = async () => {
     const venta = editando && editando.venta;
     if (!venta) return;
-    const saldo = Number(venta.saldo || 0);
+    const montoCierre = Number(pagoMonto);
+    const hayMonto = Number.isFinite(montoCierre) && montoCierre > 0;
     setGuardandoPago(true);
     try {
-      if (saldo > 0) {
+      if (hayMonto) {
         await api.post('/api/pagos-venta', {
           venta_id: venta.id,
           fecha_pago: pagoFecha || hoyISO(),
-          monto: saldo,
-          nota: pagoNota || 'Cierre de deuda'
+          monto: montoCierre,
+          nota: pagoNota || 'Deuda cerrada'
         });
       }
       await api.post('/api/ventas/' + venta.id + '/estado', { estado: 'P' });

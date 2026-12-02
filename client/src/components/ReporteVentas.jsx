@@ -5,7 +5,14 @@ const hoy = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
-const nombreEstado = (e) => e === 'P' ? 'Pendiente (P)' : e === 'D' ? 'Deuda (D)' : e === 'E' ? 'Entregado (E)' : (e || '');
+const nombreEstado = (e) => e === 'P' ? 'Pendiente (P)' : e === 'D' ? 'Deuda (D)' : e === 'E' ? 'Entregado (E)' : e === 'S' ? 'Sin Vender (S)' : (e || '');
+const ESTADOS_REPORTE = [
+  { valor: '', texto: 'Todos los estados' },
+  { valor: 'P', texto: 'Pendiente de Entrega' },
+  { valor: 'D', texto: 'Deuda' },
+  { valor: 'E', texto: 'Entregado' },
+  { valor: 'S', texto: 'Sin Vender' }
+];
 
 const compararCodigo = (a, b) =>
   String(a.codigo || '').localeCompare(String(b.codigo || ''), 'es', { numeric: true, sensitivity: 'base' });
@@ -36,6 +43,7 @@ const agruparPorFardo = (items) => {
 export default function ReporteVentas({ avisar }) {
   const [desde, setDesde] = useState(hoy());
   const [hasta, setHasta] = useState(hoy());
+  const [fEstado, setFEstado] = useState('');
   const [items, setItems] = useState([]);
   const [totDep, setTotDep] = useState(0);
   const [totVen, setTotVen] = useState(0);
@@ -58,7 +66,7 @@ export default function ReporteVentas({ avisar }) {
     if (hasta && hasta < desde) setHasta(desde);
     setCargando(true);
     try {
-      const params = new URLSearchParams({ desde, hasta: hastaEfectivo });
+      const params = new URLSearchParams({ desde, hasta: hastaEfectivo, estado: fEstado });
       const r = await api.get('/api/reportes/ventas?' + params.toString());
       let rp = { items: [], total: 0, faltaTabla: false };
       let errorPagos = '';
@@ -75,7 +83,9 @@ export default function ReporteVentas({ avisar }) {
       setPagosFaltaTabla(!!rp.faltaTabla);
       setPagosError(errorPagos);
       setBuscado(true);
-      if (!r.items || !r.items.length) avisar('error', 'Sin ventas en esas fechas.');
+      if (!r.items || !r.items.length) {
+        avisar('error', fEstado ? 'Sin ventas en esas fechas para el estado ' + estadoTxt + '.' : 'Sin ventas en esas fechas.');
+      }
     } catch (err) {
       avisar('error', err.message);
     } finally {
@@ -83,7 +93,9 @@ export default function ReporteVentas({ avisar }) {
     }
   };
 
-  const rangoTxt = 'Del ' + desde + ' al ' + hastaEfectivo;
+  const estadoTxt = (ESTADOS_REPORTE.find((x) => x.valor === fEstado) || ESTADOS_REPORTE[0]).texto;
+  const rangoFechas = 'Del ' + desde + ' al ' + hastaEfectivo;
+  const rangoTxt = rangoFechas + ' · ' + estadoTxt;
 
   const exportarExcel = () => {
     const esc = (v) => {
@@ -200,6 +212,14 @@ export default function ReporteVentas({ avisar }) {
             <label>Hasta</label>
             <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} />
           </div>
+          <div>
+            <label>Estado</label>
+            <select value={fEstado} onChange={(e) => setFEstado(e.target.value)}>
+              {ESTADOS_REPORTE.map((op) => (
+                <option key={op.valor || 'todos'} value={op.valor}>{op.texto}</option>
+              ))}
+            </select>
+          </div>
           <div className="full">
             <button className="btn-primary" disabled={cargando}>{cargando ? 'Generando...' : 'Generar reporte'}</button>
           </div>
@@ -209,7 +229,7 @@ export default function ReporteVentas({ avisar }) {
       {buscado && (
         <div className="card">
           <h2>💳 Cobranza de deudas por fecha de pago ({pagos.length})</h2>
-          <p className="hint">Abonos registrados {rangoTxt}. Se controlan por la fecha en que se pagó y <strong>no se suman al total de ventas</strong>.</p>
+          <p className="hint">Abonos registrados {rangoFechas}. Se controlan por la fecha en que se pagó y <strong>no se suman al total de ventas</strong>.</p>
           {pagosError ? (
             <p className="error">No se pudo cargar la cobranza: {pagosError}</p>
           ) : pagosFaltaTabla ? (

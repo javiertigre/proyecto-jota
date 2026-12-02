@@ -1937,9 +1937,13 @@ async function route(method, rawPath, body) {
   if (method === 'GET' && path === '/api/reportes/ventas') {
     const d = (q.get('desde') || '').trim();
     const h = (q.get('hasta') || '').trim() || d;
+    const estado = (q.get('estado') || '').trim();
     if (!d) return { items: [], total_deposito: 0, total_venta: 0 };
-    const { data: ventas, error: vErr } = await supabase
-      .from('ventas').select('*').gte('fecha_venta', d).lte('fecha_venta', h).order('fecha_venta').limit(1000);
+    let consulta = supabase
+      .from('ventas').select('*').gte('fecha_venta', d).lte('fecha_venta', h);
+    // '' = todos los estados; si viene un estado puntual (P, D, E, S) se filtra.
+    if (estado && estado !== 'T') consulta = consulta.eq('estado', estado);
+    const { data: ventas, error: vErr } = await consulta.order('fecha_venta').limit(1000);
     if (vErr) throw new Error(vErr.message);
     if (!ventas || !ventas.length) return { items: [], total_deposito: 0, total_venta: 0 };
     const prodIds = [...new Set(ventas.map((v) => v.producto_id))];
