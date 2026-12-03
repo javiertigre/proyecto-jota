@@ -278,12 +278,26 @@ export default function Dinamicas({ avisar }) {
   });
   const POR_PAGINA = 10;
 
+  // Dinámica activa elegida: el listado solo debe mostrar los números de esa dinámica.
+  const dinamicaElegida = String(dinamicaSel || form.dinamica_nombre || '').trim();
+  const listaDinamica = dinamicaElegida
+    ? (lista || []).filter((x) => String(x.dinamica_nombre || '').trim() === dinamicaElegida)
+    : (lista || []);
+
+  // Cabecera configurable de la dinámica elegida (texto del sorteo para las fichas)
+  const valorDinamicaElegida = (valores || []).find(
+    (v) => String(v.nombre || '').trim() === dinamicaElegida
+  );
+  const cabeceraSorteo =
+    (valorDinamicaElegida && String(valorDinamicaElegida.cabecera || '').trim()) ||
+    'GRAN SORTEO EL 27 DE NOVIEMBRE';
+
   const abrirModalCambioCliente = (ticketNumero = null, registroDirecto = null) => {
     let reg = registroDirecto;
     let tNum = ticketNumero ? String(ticketNumero).trim() : '';
 
     if (!reg && tNum) {
-      reg = lista.find((x) => coincideTicket(x, tNum)) || null;
+      reg = listaDinamica.find((x) => coincideTicket(x, tNum)) || null;
     } else if (reg && !tNum) {
       const nums = extraerNumerosDeRegistro(reg);
       tNum = nums.length > 0 ? String(nums[0]) : '';
@@ -315,7 +329,7 @@ export default function Dinamicas({ avisar }) {
       setRegistroCambioCliente(null);
       return;
     }
-    const reg = lista.find((x) => coincideTicket(x, valLimpio)) || null;
+    const reg = listaDinamica.find((x) => coincideTicket(x, valLimpio)) || null;
     setRegistroCambioCliente(reg);
   };
 
@@ -523,7 +537,7 @@ export default function Dinamicas({ avisar }) {
       document.removeEventListener('visibilitychange', alVolver);
     };
   }, []);
-  useEffect(() => { setPagina(1); }, [lista, busquedaTicket, busquedaCelular, modoBusqueda]);
+  useEffect(() => { setPagina(1); }, [lista, dinamicaElegida, busquedaTicket, busquedaCelular, modoBusqueda]);
 
   const cambiar = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
@@ -608,9 +622,13 @@ export default function Dinamicas({ avisar }) {
   };
 
   const obtenerUltimoTicketRegistrado = (excluirId = null) => {
+    // Cada dinámica tiene su propia numeración: al crear una nueva, el primer ticket debe ser 1.
+    const dinamicaActual = String(form.dinamica_nombre || '').trim();
     let max = 0;
     (lista || []).forEach((d) => {
       if (excluirId && String(d.id) === String(excluirId)) return;
+      // Solo considerar tickets de la misma dinámica
+      if (String(d.dinamica_nombre || '').trim() !== dinamicaActual) return;
       if (d.n_ticket && String(d.n_ticket).trim()) {
         String(d.n_ticket).split(/[^0-9]+/).filter(Boolean).forEach((n) => {
           max = Math.max(max, Number(n) || 0);
@@ -866,11 +884,11 @@ export default function Dinamicas({ avisar }) {
   const normalizarTelefono = (tel) => String(tel || '').replace(/[^0-9]/g, '');
 
   const coincidenciasTicket = busquedaTicket.trim()
-    ? lista.filter((x) => coincideTicket(x, busquedaTicket))
+    ? listaDinamica.filter((x) => coincideTicket(x, busquedaTicket))
     : [];
 
   const coincidenciasCelular = busquedaCelular.trim()
-    ? lista.filter((x) => {
+    ? listaDinamica.filter((x) => {
       const celClean = normalizarTelefono(x.celular_cliente);
       const qClean = normalizarTelefono(busquedaCelular);
       if (qClean) return celClean.includes(qClean);
@@ -883,14 +901,14 @@ export default function Dinamicas({ avisar }) {
 
   const visibles = tieneFiltroTicket
     ? coincidenciasTicket
-    : (tieneFiltroCelular ? coincidenciasCelular : lista);
+    : (tieneFiltroCelular ? coincidenciasCelular : listaDinamica);
 
   const paginados = visibles.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
 
   // Clientes que tienen tickets, agrupados por celular para mostrar TODOS sus tickets en una sola fila
   const clientesConTickets = (() => {
     const mapa = {};
-    lista.forEach((x) => {
+    listaDinamica.forEach((x) => {
       const tickets = desglosarTickets([x]);
       if (tickets.length === 0) return;
 
@@ -944,7 +962,7 @@ export default function Dinamicas({ avisar }) {
   })();
 
   const exportarSorteoExcel = async () => {
-    const origen = visibles.length > 0 && (tieneFiltroTicket || tieneFiltroCelular) ? visibles : lista;
+    const origen = visibles.length > 0 && (tieneFiltroTicket || tieneFiltroCelular) ? visibles : listaDinamica;
     // Solo números en estado Pendiente (los entregados no se muestran para exportar ni imprimir)
     const soloPendientes = origen.filter((x) => (x.ticket_entregado || 'Pendiente') !== 'Entregado');
     const tickets = desglosarTickets(soloPendientes);
@@ -961,7 +979,7 @@ export default function Dinamicas({ avisar }) {
     setGenerandoExcel(true);
     try {
       const filas = tickets.map((t) => [
-        'GRAN SORTEO EL 27 DE NOVIEMBRE',
+        cabeceraSorteo,
         t.numero,
         t.celular,
         t.cliente,
@@ -1001,7 +1019,7 @@ export default function Dinamicas({ avisar }) {
       return;
     }
 
-    const origenBase = visibles.length > 0 && (tieneFiltroTicket || tieneFiltroCelular) ? visibles : lista;
+    const origenBase = visibles.length > 0 && (tieneFiltroTicket || tieneFiltroCelular) ? visibles : listaDinamica;
     // Filtrar por rango de fechas de compra (las fechas se guardan como AAAA-MM-DD)
     const origen = (desde || hasta)
       ? origenBase.filter((x) => {
@@ -1046,7 +1064,7 @@ export default function Dinamicas({ avisar }) {
         const lote = tickets.slice(i, i + porHoja);
         const celdas = lote.map((t) => `
           <div class="ticket">
-            <div class="ticket-header">GRAN SORTEO EL 27 DE NOVIEMBRE</div>
+            <div class="ticket-header">${escH(cabeceraSorteo)}</div>
             <div class="ticket-body">
               <div class="ticket-numero">${escH(t.numeroTexto)}</div>
               <div class="ticket-celular">📱 ${escH(t.celular)}</div>
@@ -1059,7 +1077,7 @@ export default function Dinamicas({ avisar }) {
         res.push(`
           <div class="hoja">
             <div class="hoja-header">
-              <span>GRAN SORTEO EL 27 DE NOVIEMBRE (PENDIENTES) · ${escH(rangoTexto)}</span>
+              <span>${escH(cabeceraSorteo)} (PENDIENTES) · ${escH(rangoTexto)}</span>
               <span>Página ${Math.floor(i / porHoja) + 1} de ${totalHojas}</span>
             </div>
             <div class="grid cols-${cols}">${celdas}</div>
@@ -1071,7 +1089,7 @@ export default function Dinamicas({ avisar }) {
 
     const filasTabla = tickets.map((t) => `
       <tr>
-        <td style="font-weight:700;color:#0f172a">GRAN SORTEO EL 27 DE NOVIEMBRE</td>
+        <td style="font-weight:700;color:#0f172a">${escH(cabeceraSorteo)}</td>
         <td style="font-size:14px;font-weight:800;color:#b91c1c;text-align:center">${escH(t.numeroTexto)}</td>
         <td style="font-weight:700;color:#1d4ed8">${escH(t.celular)}</td>
         <td style="font-weight:600">${escH(t.cliente)}</td>
@@ -1192,8 +1210,8 @@ export default function Dinamicas({ avisar }) {
 
           .ticket-header {
             width: 100%;
-            background: #0f172a;
-            color: #ffffff;
+            background: #000000;
+            color: #facc15;
             text-align: center;
             font-size: 6.5px;
             font-weight: 800;
@@ -1307,7 +1325,7 @@ export default function Dinamicas({ avisar }) {
       <body>
         <div class="no-print">
           <div>
-            <strong style="font-size:15px;color:#0f172a">🎯 GRAN SORTEO EL 27 DE NOVIEMBRE — SOLO PENDIENTES</strong>
+            <strong style="font-size:15px;color:#0f172a">🎯 ${escH(cabeceraSorteo)} — SOLO PENDIENTES</strong>
             <div style="font-size:12px;color:#64748b;margin-top:2px">
               ${tickets.length} boletos pendientes de entrega (los entregados no se imprimen) · Fechas: ${escH(rangoTexto)} · ${fecha}
             </div>
@@ -1339,7 +1357,7 @@ export default function Dinamicas({ avisar }) {
         </div>
 
         <div id="vista-tabla" style="display:none">
-          <h2 style="margin:0 0 4px">GRAN SORTEO EL 27 DE NOVIEMBRE — BOLETOS PENDIENTES (${escH(rangoTexto)})</h2>
+          <h2 style="margin:0 0 4px">${escH(cabeceraSorteo)} — BOLETOS PENDIENTES (${escH(rangoTexto)})</h2>
           <p style="color:#64748b;margin:0 0 10px;font-size:12px">${tickets.length} boletos pendientes de entrega · Fechas: ${escH(rangoTexto)} · ${fecha}</p>
           <table>
             <thead>
@@ -1377,7 +1395,7 @@ export default function Dinamicas({ avisar }) {
               var celdas = lote.map(function(t) {
                 var dinamicaHtml = t.dinamica ? '<div class=\"ticket-dinamica\">' + (t.dinamica || '') + '</div>' : '';
                 return '<div class=\"ticket\">'
-                  + '<div class=\"ticket-header\">GRAN SORTEO EL 27 DE NOVIEMBRE</div>'
+                  + '<div class=\"ticket-header\">' + ${JSON.stringify(cabeceraSorteo)} + '</div>'
                   + '<div class=\"ticket-body\">'
                   + '<div class=\"ticket-numero\">' + (t.numeroTexto || '') + '</div>'
                   + '<div class=\"ticket-celular\">📱 ' + (t.celular || '') + '</div>'
@@ -1388,7 +1406,7 @@ export default function Dinamicas({ avisar }) {
 
               var numPag = Math.floor(i / porHoja) + 1;
               html += '<div class=\"hoja\">'
-                + '<div class=\"hoja-header\"><span>GRAN SORTEO EL 27 DE NOVIEMBRE</span><span>Página ' + numPag + ' de ' + totalHojas + '</span></div>'
+                + '<div class=\"hoja-header\"><span>' + ${JSON.stringify(cabeceraSorteo)} + '</span><span>Página ' + numPag + ' de ' + totalHojas + '</span></div>'
                 + '<div class=\"grid cols-' + cols + '\">' + celdas + '</div>'
                 + '</div>';
             }
@@ -1409,20 +1427,29 @@ export default function Dinamicas({ avisar }) {
       : 0;
 
   // Fechas con registros para elegir rápidamente en el PDF
-  const fechasDisponibles = [...new Set(lista.map((x) => x.fecha_compra).filter(Boolean))].sort();
+  const fechasDisponibles = [...new Set(listaDinamica.map((x) => x.fecha_compra).filter(Boolean))].sort();
 
   return (
     <>
       <div className="card">
         <h2>🎯 {editId ? 'Editar dinámica' : 'Dinámicas'}</h2>
         <div style={{ marginBottom: 15, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => setVerValores(!verValores)}>
-            {verValores ? '▲ Ocultar valores de dinámicas' : '🏷️ Crear / administrar diferentes dinámicas'}
+          <button
+            type="button"
+            onClick={() => setVerValores(true)}
+            style={{
+              background: '#fde68a',
+              border: '1px solid #f59e0b',
+              color: '#92400e',
+              fontWeight: 700
+            }}
+          >
+            🏷️ Crear / administrar diferentes dinámicas
           </button>
           <button
             type="button"
             onClick={() => abrirModalCambioCliente()}
-            disabled={lista.length === 0}
+            disabled={listaDinamica.length === 0}
             style={{
               background: '#8b5cf6',
               color: '#ffffff',
@@ -1431,8 +1458,8 @@ export default function Dinamicas({ avisar }) {
               borderRadius: '6px',
               fontWeight: 700,
               fontSize: '13px',
-              cursor: lista.length === 0 ? 'not-allowed' : 'pointer',
-              opacity: lista.length === 0 ? 0.6 : 1,
+              cursor: listaDinamica.length === 0 ? 'not-allowed' : 'pointer',
+              opacity: listaDinamica.length === 0 ? 0.6 : 1,
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
@@ -1586,14 +1613,34 @@ export default function Dinamicas({ avisar }) {
       </div>
 
       {verValores && (
-        <ValoresDinamica avisar={avisar} onCambio={cargarValores} />
+        <div className="modal-fondo" onClick={() => setVerValores(false)}>
+          <div className="modal-entrega" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 820 }}>
+            <div className="modal-entrega-cabecera">
+              <div>
+                <h2>🏷️ Crear / administrar diferentes dinámicas</h2>
+                <p className="sub">Registra, edita o elimina las dinámicas y sus valores.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-entrega-cerrar"
+                onClick={() => setVerValores(false)}
+                title="Cerrar ventana"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-entrega-cuerpo">
+              <ValoresDinamica avisar={avisar} onCambio={cargarValores} />
+            </div>
+          </div>
+        </div>
       )}
 
       {!faltaTabla && (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
             <div>
-              <h2 style={{ margin: 0 }}>📋 Dinámicas registradas ({lista.length})</h2>
+              <h2 style={{ margin: 0 }}>📋 Dinámicas registradas ({listaDinamica.length}){dinamicaElegida ? ' — ' + dinamicaElegida : ''}</h2>
               <small style={{ color: '#64748b', fontSize: '12px' }}>
                 Los reportes solo muestran boletos con estado <strong>Pendiente</strong>. Los entregados no se imprimen.
               </small>
@@ -1603,7 +1650,7 @@ export default function Dinamicas({ avisar }) {
                 type="button"
                 className="btn-entregar"
                 onClick={exportarSorteoExcel}
-                disabled={generandoExcel || lista.length === 0}
+                disabled={generandoExcel || listaDinamica.length === 0}
                 title="Descargar Excel con boletos en estado Pendiente"
               >
                 {generandoExcel ? 'Generando Excel...' : '📥 Boletos Excel (Solo Pendientes)'}
@@ -1612,7 +1659,7 @@ export default function Dinamicas({ avisar }) {
                 type="button"
                 className="btn-edit"
                 onClick={() => setVerFiltroPdf((v) => !v)}
-                disabled={lista.length === 0}
+                disabled={listaDinamica.length === 0}
                 title="Elegir fechas e imprimir boletos para recortar (solo boletos en estado Pendiente)"
               >
                 📄 Boletos PDF por fechas
@@ -2290,7 +2337,9 @@ export default function Dinamicas({ avisar }) {
             <p className="empty">
               {tieneFiltroTicket || tieneFiltroCelular
                 ? 'No hay dinámicas que coincidan con la búsqueda.'
-                : 'Aún no hay dinámicas registradas.'}
+                : (dinamicaElegida
+                  ? `Aún no hay números registrados en la dinámica "${dinamicaElegida}".`
+                  : 'Aún no hay dinámicas registradas.')}
             </p>
           ) : (
             <div className="tabla">
@@ -2431,8 +2480,8 @@ export default function Dinamicas({ avisar }) {
                       onChange={(e) => alCambiarTicketInput(e.target.value)}
                       style={{ fontSize: 13 }}
                     >
-                      <option value="">-- O selecciona de la lista de tickets registrados ({desglosarTickets(lista).length}) --</option>
-                      {desglosarTickets(lista).map((t) => (
+                      <option value="">-- O selecciona de la lista de tickets registrados ({desglosarTickets(listaDinamica).length}) --</option>
+                      {desglosarTickets(listaDinamica).map((t) => (
                         <option key={`${t.id}-${t.numero}`} value={t.numero}>
                           Ticket #{t.numero} — {t.cliente} ({t.dinamica || 'Sin dinámica'})
                         </option>

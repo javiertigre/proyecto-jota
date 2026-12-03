@@ -1096,16 +1096,27 @@ async function route(method, rawPath, body) {
     return { valores: data || [] };
   }
   if (method === 'POST' && path === '/api/valores-dinamica') {
-    const { nombre, valor } = body || {};
+    const { nombre, valor, cabecera } = body || {};
     if (!nombre || !String(nombre).trim()) throw new Error('El nombre de la dinámica es obligatorio.');
     if (valor === undefined || valor === null || valor === '') throw new Error('El valor de la dinámica es obligatorio.');
     const nom = String(nombre).trim();
     const { data: existe } = await supabase.from('valores_dinamica').select('id').ilike('nombre', nom).limit(1);
     if (existe && existe.length) throw new Error('¡Ya existe una dinámica con ese nombre!');
-    const { data, error } = await supabase.from('valores_dinamica').insert({
+    const payload = {
       nombre: nom,
-      valor: Number(valor)
-    }).select().single();
+      valor: Number(valor),
+      cabecera: cabecera ? String(cabecera).trim() : null
+    };
+    let { data, error } = await supabase.from('valores_dinamica').insert(payload).select().single();
+    if (error && error.message && error.message.includes('cabecera')) {
+      if (cabecera && String(cabecera).trim()) {
+        throw new Error('La columna "cabecera" no existe en la tabla valores_dinamica. Ejecuta auth-supabase/VALORES_DINAMICA.sql en el SQL Editor de Supabase.');
+      }
+      delete payload.cabecera;
+      const reintento = await supabase.from('valores_dinamica').insert(payload).select().single();
+      data = reintento.data;
+      error = reintento.error;
+    }
     if (error) {
       if (error.code === '23505') throw new Error('¡Ya existe una dinámica con ese nombre!');
       throw new Error(error.message);
@@ -1119,17 +1130,28 @@ async function route(method, rawPath, body) {
       if (!data || !data.length) throw new Error('Sin permiso en la base de datos (revisa RLS).');
       return { ok: true };
     }
-    const { nombre, valor } = body || {};
+    const { nombre, valor, cabecera } = body || {};
     if (!nombre || !String(nombre).trim()) throw new Error('El nombre de la dinámica es obligatorio.');
     if (valor === undefined || valor === null || valor === '') throw new Error('El valor de la dinámica es obligatorio.');
     const nom = String(nombre).trim();
     const { data: otro } = await supabase
       .from('valores_dinamica').select('id').ilike('nombre', nom).neq('id', m[1]).limit(1);
     if (otro && otro.length) throw new Error('¡Ya existe una dinámica con ese nombre!');
-    const { data, error } = await supabase.from('valores_dinamica').update({
+    const payload = {
       nombre: nom,
-      valor: Number(valor)
-    }).eq('id', m[1]).select();
+      valor: Number(valor),
+      cabecera: cabecera ? String(cabecera).trim() : null
+    };
+    let { data, error } = await supabase.from('valores_dinamica').update(payload).eq('id', m[1]).select();
+    if (error && error.message && error.message.includes('cabecera')) {
+      if (cabecera && String(cabecera).trim()) {
+        throw new Error('La columna "cabecera" no existe en la tabla valores_dinamica. Ejecuta auth-supabase/VALORES_DINAMICA.sql en el SQL Editor de Supabase.');
+      }
+      delete payload.cabecera;
+      const reintento = await supabase.from('valores_dinamica').update(payload).eq('id', m[1]).select();
+      data = reintento.data;
+      error = reintento.error;
+    }
     if (error) {
       if (error.code === '23505') throw new Error('¡Ya existe una dinámica con ese nombre!');
       throw new Error(error.message);

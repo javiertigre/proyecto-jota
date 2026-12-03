@@ -6,8 +6,12 @@ CREATE TABLE IF NOT EXISTS valores_dinamica (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   nombre text NOT NULL UNIQUE,
   valor numeric NOT NULL,
+  cabecera text,
   created_at timestamptz DEFAULT now()
 );
+
+-- Por si la tabla ya existía sin esta columna
+ALTER TABLE valores_dinamica ADD COLUMN IF NOT EXISTS cabecera text;
 
 -- Acceso total para usuarios logueados (igual que el resto del sistema)
 ALTER TABLE valores_dinamica ENABLE ROW LEVEL SECURITY;
