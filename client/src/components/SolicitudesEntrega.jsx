@@ -682,12 +682,7 @@ export default function SolicitudesEntrega({ avisar }) {
     const totalLaPaz = datosReporte.filter((r) => ciudadReporte(r) === 'lapaz').length;
     const totalObservaciones = datosReporte.filter((r) => String(r.observacion || '').trim()).length;
     const logoUrl = window.location.origin + '/JC.jpeg';
-    const w = window.open('', '_blank');
-    if (!w) {
-      avisar('error', 'Permite las ventanas emergentes para imprimir el reporte.');
-      return;
-    }
-    w.document.write(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENTREGAS DEPARTAMENTO DE LA PAZ</title><style>
+    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENTREGAS DEPARTAMENTO DE LA PAZ</title><style>
       @page{size:A4 portrait;margin:14mm 13mm}
       *{box-sizing:border-box}
       body{font-family:'Segoe UI',Arial,sans-serif;color:#1f2937;margin:0;padding:18px 22px;-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#eef2f7}
@@ -800,10 +795,18 @@ export default function SolicitudesEntrega({ avisar }) {
         <button type="button" id="btn-imagen" class="btn-imagen">📲 Compartir / Descargar imagen</button>
         <button type="button" onclick="window.print()">Imprimir / Guardar PDF</button>
       </div>
-    </body></html>`);
-    w.document.close();
+    </body></html>`;
+    const urlReporte = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const w = window.open(urlReporte, '_blank');
+    if (!w) {
+      URL.revokeObjectURL(urlReporte);
+      avisar('error', 'Permite las ventanas emergentes para imprimir el reporte.');
+      return;
+    }
     w.focus();
 
+    const iniciarReporte = () => {
+    URL.revokeObjectURL(urlReporte);
     const botonImagen = w.document.getElementById('btn-imagen');
     if (botonImagen) {
       botonImagen.addEventListener('click', async () => {
@@ -860,6 +863,8 @@ export default function SolicitudesEntrega({ avisar }) {
         }
       });
     }
+    };
+    w.addEventListener('load', iniciarReporte, { once: true });
   };
 
   const imprimirReporteInterior = () => {
@@ -881,12 +886,7 @@ export default function SolicitudesEntrega({ avisar }) {
     const totalEntregadas = datosReporte.filter((r) => r.estado === 'E').length;
     const totalPendientes = datosReporte.filter((r) => r.estado !== 'E').length;
     const logoUrl = window.location.origin + '/JC.jpeg';
-    const w = window.open('', '_blank');
-    if (!w) {
-      avisar('error', 'Permite las ventanas emergentes para imprimir el reporte.');
-      return;
-    }
-    w.document.write(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENTREGAS AL INTERIOR</title><style>
+    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENTREGAS AL INTERIOR</title><style>
       @page{size:A4 portrait;margin:14mm 13mm}
       *{box-sizing:border-box}
       body{font-family:'Segoe UI',Arial,sans-serif;color:#1f2937;margin:0;padding:18px 22px;-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#eef2f7}
@@ -984,10 +984,18 @@ export default function SolicitudesEntrega({ avisar }) {
         <button type="button" id="btn-imagen" class="btn-imagen">📲 Compartir / Descargar imagen</button>
         <button type="button" onclick="window.print()">Imprimir / Guardar PDF</button>
       </div>
-    </body></html>`);
-    w.document.close();
+    </body></html>`;
+    const urlReporte = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const w = window.open(urlReporte, '_blank');
+    if (!w) {
+      URL.revokeObjectURL(urlReporte);
+      avisar('error', 'Permite las ventanas emergentes para imprimir el reporte.');
+      return;
+    }
     w.focus();
 
+    const iniciarReporte = () => {
+    URL.revokeObjectURL(urlReporte);
     const botonImagen = w.document.getElementById('btn-imagen');
     if (botonImagen) {
       botonImagen.addEventListener('click', async () => {
@@ -1044,6 +1052,8 @@ export default function SolicitudesEntrega({ avisar }) {
         }
       });
     }
+    };
+    w.addEventListener('load', iniciarReporte, { once: true });
   };
 
   if (faltaTabla) {
