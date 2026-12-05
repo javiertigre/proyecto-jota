@@ -261,7 +261,7 @@ export default function SolicitudesEntrega({ avisar }) {
   };
 
   const colorReporte = (r) => {
-    if (String(r.observacion || '').trim()) return 'naranja';
+    if (r.deuda || r.estado === 'D' || String(r.observacion || '').trim()) return 'naranja';
     if (!esPaqueteria(r)) return '';
     const ciudad = ciudadReporte(r);
     if (ciudad === 'elalto') return 'verde';
@@ -656,18 +656,28 @@ export default function SolicitudesEntrega({ avisar }) {
       .replace(/>/g, '&gt;');
     const colores = { verde: '#bbf7d0', azul: '#bfdbfe', naranja: '#fed7aa' };
     const filas = datosReporte.map((r, i) => {
-      const fondo = colores[colorReporte(r)] || '';
+      const color = colorReporte(r);
+      const fondo = colores[color] || '';
+      const esNaranja = color === 'naranja';
       const ciudad = ciudadReporte(r);
       const lugar = escH(textoRecogida(r) || '—');
-      const estilo = (c) => ciudad === c && fondo ? ` style="background:${fondo}"` : '';
-      return `<tr>
-        <td class="col-n">${i + 1}</td>
-        <td class="col-cliente">${escH(nombreCortoReporte(r.cliente_nombre))}</td>
-        <td class="col-lugar"${estilo('elalto')}>${ciudad === 'elalto' ? lugar : ''}</td>
-        <td class="col-lugar"${estilo('lapaz')}>${ciudad === 'lapaz' ? lugar : ''}</td>
+      // La deuda u observación pinta toda la fila de naranja;
+      // las demás filas pintan solo la celda de su ciudad.
+      const estiloFila = esNaranja ? ` style="background:${colores.naranja}"` : '';
+      const estilo = (c) => (!esNaranja && ciudad === c && fondo)
+        ? ` style="background:${fondo}"`
+        : '';
+      return `<tr${estiloFila}>
+        <td class="col-n"${estiloFila}>${i + 1}</td>
+        <td class="col-cliente"${estiloFila}>${escH(nombreCortoReporte(r.cliente_nombre))}</td>
+        <td class="col-lugar"${estiloFila}${estilo('elalto')}>${ciudad === 'elalto' ? lugar : ''}</td>
+        <td class="col-lugar"${estiloFila}${estilo('lapaz')}>${ciudad === 'lapaz' ? lugar : ''}</td>
       </tr>`;
     }).join('');
     const fecha = fechaEnTexto(fechaFiltro || hoyISO());
+    const [anioReporte, mesReporte, diaReporte] = String(fechaFiltro || hoyISO()).split('-').map(Number);
+    const esSabado = new Date(anioReporte, mesReporte - 1, diaReporte).getDay() === 6;
+    const subLugarElAlto = esSabado ? 'CEIBO' : 'INFOCAL';
     const totalElAlto = datosReporte.filter((r) => ciudadReporte(r) === 'elalto').length;
     const totalLaPaz = datosReporte.filter((r) => ciudadReporte(r) === 'lapaz').length;
     const totalObservaciones = datosReporte.filter((r) => String(r.observacion || '').trim()).length;
@@ -703,6 +713,7 @@ export default function SolicitudesEntrega({ avisar }) {
       thead th{background:#111827;color:#fff;font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
       thead .grupo-lugar{background:#b45309;border-color:#92400e;text-align:center;font-size:16px;letter-spacing:.18em;padding:12px 8px}
       thead .sub-lugar{background:#fef3c7;color:#78350f;text-align:center;border-color:#d97706;font-size:18px;letter-spacing:.14em;font-weight:800;padding:12px 8px}
+      thead .sub-lugar small{display:block;margin-top:3px;font-size:11px;letter-spacing:.16em;color:#92400e;font-weight:700}
       .col-n{width:52px;text-align:center;color:#6b7280;font-weight:700}
       .col-cliente{font-weight:600}
       thead .th-cliente{text-align:center;vertical-align:middle;font-size:15px;letter-spacing:.14em}
@@ -738,6 +749,7 @@ export default function SolicitudesEntrega({ avisar }) {
         thead th{font-size:9px;letter-spacing:.03em}
         thead .grupo-lugar{font-size:11px;letter-spacing:.06em;padding:7px 4px}
         thead .sub-lugar{font-size:12px;letter-spacing:.05em;padding:7px 4px}
+        thead .sub-lugar small{font-size:8px;letter-spacing:.09em;margin-top:1px}
         .col-n{width:26px;font-size:9px;padding:5px 2px}
         .col-cliente{font-size:10px}
         thead .th-cliente{font-size:12px;letter-spacing:.06em}
@@ -771,7 +783,7 @@ export default function SolicitudesEntrega({ avisar }) {
       <table>
         <thead>
           <tr><th rowspan="2" class="col-n">N°</th><th rowspan="2" class="col-cliente th-cliente">BELLIT@S</th><th colspan="2" class="grupo-lugar">LUGAR DE ENTREGA</th></tr>
-          <tr><th class="sub-lugar">EL ALTO</th><th class="sub-lugar">LA PAZ</th></tr>
+          <tr><th class="sub-lugar">EL ALTO<small>${subLugarElAlto}</small></th><th class="sub-lugar">LA PAZ</th></tr>
         </thead>
         <tbody>${filas}</tbody>
       </table>
@@ -779,7 +791,7 @@ export default function SolicitudesEntrega({ avisar }) {
         <div class="leyenda">
           <span><i style="background:#bbf7d0"></i>Paquetería El Alto</span>
           <span><i style="background:#bfdbfe"></i>Paquetería La Paz</span>
-          <span><i style="background:#fed7aa"></i>Pendientes</span>
+          <span><i style="background:#fed7aa"></i>Deuda u observación</span>
         </div>
         <div class="generado">Documento generado automáticamente<br>Capricornio Detalles · JC</div>
       </div>
