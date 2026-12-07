@@ -4,6 +4,11 @@ import Paginacion from './Paginacion.jsx';
 import { dividirNombreCompleto } from '../nombreCliente.js';
 const ESTADOS = { P: 'Pendiente de Entrega', D: 'Deuda', E: 'Entregado', S: 'Sin Vender' };
 
+const DEPARTAMENTOS_BOLIVIA = [
+  'La Paz', 'Cochabamba', 'Santa Cruz', 'Oruro', 'Potosí',
+  'Chuquisaca', 'Tarija', 'Beni', 'Pando', 'Otro'
+];
+
 const hoyISO = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -40,10 +45,24 @@ export default function Ventas({ fardos, avisar }) {
   const [guardandoPago, setGuardandoPago] = useState(false);
   const [verImagenes, setVerImagenes] = useState(false);
   const [verProducto, setVerProducto] = useState(null);
+  // Modal para registrar a un cliente nuevo cuando su celular no está en el registro de clientes
+  const [modalNuevoCliente, setModalNuevoCliente] = useState(false);
+  const [nuevoCliente, setNuevoCliente] = useState({
+    nombre: '', apellido_paterno: '', apellido_materno: '', ciudad: '', celular: ''
+  });
+  const [guardandoCliente, setGuardandoCliente] = useState(false);
+  const [celularNoRegistrado, setCelularNoRegistrado] = useState(false);
+  // Ciudades / destinos registrados y modal para crear uno nuevo
+  const [ciudades, setCiudades] = useState([]);
+  const [modalNuevoDestino, setModalNuevoDestino] = useState(false);
+  const [nuevoDestino, setNuevoDestino] = useState({ ciudad: '', departamento: '', detalle: '' });
+  const [destinoPara, setDestinoPara] = useState('venta'); // 'venta' | 'cliente'
+  const [guardandoDestino, setGuardandoDestino] = useState(false);
 
   useEffect(() => {
     api.get('/api/clientes').then((r) => setClientes(r.clientes)).catch(() => {});
     api.get('/api/ubicaciones').then((r) => setUbicaciones(r.ubicaciones)).catch(() => {});
+    api.get('/api/ciudades').then((r) => setCiudades(r.ciudades || [])).catch(() => {});
   }, []);
 
   const cargar = async (id, silencioso = false) => {
@@ -83,6 +102,7 @@ export default function Ventas({ fardos, avisar }) {
     const esNuevo = !item.venta;
     setEditando(item);
     setClienteHint('');
+    setCelularNoRegistrado(false);
     setPagoFecha(hoyISO());
     setPagoMonto('');
     setPagoNota('');
@@ -111,8 +131,10 @@ export default function Ventas({ fardos, avisar }) {
     if (!celLimpio) {
       setForm((f) => ({ ...f, celular_cliente: valor, nombre_cliente: '', ciudad: '', ubicacion_id: '' }));
       setClienteHint('');
+      setCelularNoRegistrado(false);
       return;
     }
+    setCelularNoRegistrado(false);
     setClienteHint('Buscando...');
     try {
       const r = await api.get('/api/ventas/por-celular?celular=' + encodeURIComponent(valor.trim()));
@@ -125,6 +147,7 @@ export default function Ventas({ fardos, avisar }) {
           ubicacion_id: r.venta.ubicacion_id ? String(r.venta.ubicacion_id) : ''
         }));
         setClienteHint('✓ Datos de venta anterior (pendiente/deuda).');
+        setCelularNoRegistrado(false);
         return;
       }
     } catch {
@@ -139,46 +162,231 @@ export default function Ventas({ fardos, avisar }) {
         ciudad: c.ciudad || ''
       }));
       setClienteHint('✓ Cliente encontrado en el registro.');
+      setCelularNoRegistrado(false);
     } else {
       // No está en la base de datos: no arrastrar nombres ni ciudades de búsquedas previas
       setForm((f) => ({ ...f, celular_cliente: valor, nombre_cliente: '', ciudad: '', ubicacion_id: '' }));
-      setClienteHint('Celular no registrado. Completa el nombre y la ciudad del nuevo cliente.');
+      setClienteHint('Celular no registrado. Puedes registrar al cliente para continuar.');
+      setCelularNoRegistrado(true);
     }
   };
 
-  // Al vender, si el celular no está en Clientes, se registra automáticamente con
-  // Nombre, Apellido Paterno y Apellido Materno separados para que el listado se vea bien.
-  const registrarClienteDesdeVenta = async (datos) => {
-    const cel = soloDigitos(datos.celular_cliente);
-    const nombreCompleto = String(datos.nombre_cliente || '').trim();
-    if (!cel || !nombreCompleto) return;
-    if (clientes.some((c) => soloDigitos(c.celular) === cel)) return;
+  // Abre el modal para registrar al cliente cuyo celular no está en la base de clientes.
+  const abrirModalNuevoCliente = (celular) => {
+    const cel = String(celular ?? form.celular_cliente ?? '').trim();
+    const nombreActual = String(form.nombre_cliente || '').trim();
+    // Si ya se escribió un nombre completo en la venta, se intenta separar para no reescribirlo.
+    const partes = nombreActual ? dividirNombreCompleto(nombreActual) : { nombre: '', apellido_paterno: '', apellido_materno: '' };
+    setNuevoCliente({
+      nombre: partes.nombre === 'Cliente' ? '' : (partes.nombre || ''),
+      apellido_paterno: partes.apellido_paterno === '—' ? '' : (partes.apellido_paterno || ''),
+      apellido_materno: partes.apellido_materno || '',
+      ciudad: form.ciudad || '',
+      celular: cel
+    });
+    setModalNuevoCliente(true);
+  };
 
+  // Al salir del campo celular: confirma si está registrado para mostrar (o no) el botón "Registrar cliente".
+  const alSalirCelular = async () => {
+    const celLimpio = soloDigitos(form.celular_cliente);
+    if (celLimpio.length < 6) return;
+    // Al editar una venta existente, no molestar si el celular no cambió.
+    const celOriginal = soloDigitos(editando?.venta?.celular_cliente || '');
+    if (editando?.venta && celLimpio === celOriginal) {
+      setCelularNoRegistrado(false);
+      return;
+    }
+    if (clientes.some((c) => soloDigitos(c.celular) === celLimpio)) {
+      setCelularNoRegistrado(false);
+      return;
+    }
     try {
-      const { nombre, apellido_paterno, apellido_materno } = dividirNombreCompleto(nombreCompleto);
+      const r = await api.get('/api/ventas/por-celular?celular=' + encodeURIComponent(String(form.celular_cliente).trim()));
+      if (r.venta) {
+        setCelularNoRegistrado(false);
+        return;
+      }
+    } catch {
+      // si falla la consulta, se asume que no existe
+    }
+    setCelularNoRegistrado(true);
+  };
+
+  const cambiarCampoNuevoCliente = (e) =>
+    setNuevoCliente((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+
+  // Registra al nuevo cliente en la base y autocompleta la venta con sus datos.
+  const guardarNuevoCliente = async (e) => {
+    e.preventDefault();
+    const celLimpio = soloDigitos(nuevoCliente.celular);
+    if (!celLimpio) {
+      avisar('error', 'Ingresa el celular del cliente.');
+      return;
+    }
+    if (!String(nuevoCliente.nombre || '').trim()) {
+      avisar('error', 'Ingresa al menos el nombre del cliente.');
+      return;
+    }
+    setGuardandoCliente(true);
+    const nombreCompleto = [nuevoCliente.nombre, nuevoCliente.apellido_paterno, nuevoCliente.apellido_materno]
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+      .join(' ');
+    try {
       await api.post('/api/clientes', {
-        nombre,
-        apellido_paterno,
-        apellido_materno,
-        ciudad: datos.ciudad || '',
-        celular: String(datos.celular_cliente || '').trim()
+        nombre: String(nuevoCliente.nombre || '').trim(),
+        apellido_paterno: String(nuevoCliente.apellido_paterno || '').trim(),
+        apellido_materno: String(nuevoCliente.apellido_materno || '').trim(),
+        ciudad: String(nuevoCliente.ciudad || '').trim(),
+        celular: String(nuevoCliente.celular || '').trim()
       });
       const r = await api.get('/api/clientes').catch(() => null);
       if (r && r.clientes) setClientes(r.clientes);
+      setForm((f) => ({
+        ...f,
+        celular_cliente: nuevoCliente.celular,
+        nombre_cliente: nombreCompleto,
+        ciudad: nuevoCliente.ciudad || f.ciudad
+      }));
+      setClienteHint('✓ Cliente registrado: ' + nombreCompleto);
+      setCelularNoRegistrado(false);
+      setModalNuevoCliente(false);
+      avisar('exito', 'Cliente registrado correctamente.');
     } catch (err) {
-      // Si el cliente ya estaba registrado en otro dispositivo, no se interrumpe la venta.
+      // Si ya estaba registrado en otro dispositivo, se recarga la lista y se continúa.
       if (/ya se encuentra registrado/i.test(err.message || '')) {
         const r = await api.get('/api/clientes').catch(() => null);
         if (r && r.clientes) setClientes(r.clientes);
+        setForm((f) => ({ ...f, celular_cliente: nuevoCliente.celular, nombre_cliente: nombreCompleto }));
+        setClienteHint('✓ Cliente registrado: ' + nombreCompleto);
+        setCelularNoRegistrado(false);
+        setModalNuevoCliente(false);
+        avisar('info', 'Ese cliente ya estaba registrado.');
       } else {
-        console.warn('Registro automático en clientes:', err.message);
+        avisar('error', err.message);
       }
+    } finally {
+      setGuardandoCliente(false);
     }
   };
+
+  // ===== Ciudades / destinos =====
+  const abrirNuevoDestino = (valorInicial, para = 'venta') => {
+    setNuevoDestino({ ciudad: String(valorInicial || '').trim(), departamento: '', detalle: '' });
+    setDestinoPara(para);
+    setModalNuevoDestino(true);
+  };
+
+  const cambiarCampoNuevoDestino = (e) =>
+    setNuevoDestino((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+
+  const guardarNuevoDestino = async (e) => {
+    e.preventDefault();
+    const ciudadLimpia = String(nuevoDestino.ciudad || '').trim();
+    if (!ciudadLimpia) {
+      avisar('error', 'El nombre de la ciudad o destino es obligatorio.');
+      return;
+    }
+    // Si ya existe (sin distinguir mayúsculas/espacios), se usa el existente.
+    const existente = ciudadesDisponibles.find(
+      (c) => String(c.ciudad).trim().toLowerCase() === ciudadLimpia.toLowerCase()
+    );
+    if (existente) {
+      if (destinoPara === 'cliente') {
+        setNuevoCliente((prev) => ({ ...prev, ciudad: existente.ciudad }));
+      } else {
+        setForm((f) => ({ ...f, ciudad: existente.ciudad }));
+      }
+      setModalNuevoDestino(false);
+      avisar('info', `El destino "${existente.ciudad}" ya estaba registrado.`);
+      return;
+    }
+    setGuardandoDestino(true);
+    try {
+      await api.post('/api/ciudades', {
+        ciudad: ciudadLimpia,
+        departamento: nuevoDestino.departamento || null,
+        detalle: nuevoDestino.detalle || null
+      });
+      const r = await api.get('/api/ciudades').catch(() => null);
+      if (r && r.ciudades) setCiudades(r.ciudades);
+      if (destinoPara === 'cliente') {
+        setNuevoCliente((prev) => ({ ...prev, ciudad: ciudadLimpia }));
+      } else {
+        setForm((f) => ({ ...f, ciudad: ciudadLimpia }));
+      }
+      setModalNuevoDestino(false);
+      avisar('exito', `Destino "${ciudadLimpia}" registrado correctamente.`);
+    } catch (err) {
+      if (/ya (se encuentra|existe)/i.test(err.message || '')) {
+        const r = await api.get('/api/ciudades').catch(() => null);
+        if (r && r.ciudades) setCiudades(r.ciudades);
+        if (destinoPara === 'cliente') {
+          setNuevoCliente((prev) => ({ ...prev, ciudad: ciudadLimpia }));
+        } else {
+          setForm((f) => ({ ...f, ciudad: ciudadLimpia }));
+        }
+        setModalNuevoDestino(false);
+        avisar('info', `El destino "${ciudadLimpia}" ya estaba registrado.`);
+      } else {
+        avisar('error', err.message);
+      }
+    } finally {
+      setGuardandoDestino(false);
+    }
+  };
+
+  const elegirCiudadVenta = (valor) => {
+    if (valor === '__nuevo__') {
+      abrirNuevoDestino(form.ciudad, 'venta');
+      return;
+    }
+    setForm((f) => ({ ...f, ciudad: valor }));
+  };
+
+  const elegirCiudadNuevoCliente = (valor) => {
+    if (valor === '__nuevo__') {
+      abrirNuevoDestino(nuevoCliente.ciudad, 'cliente');
+      return;
+    }
+    setNuevoCliente((prev) => ({ ...prev, ciudad: valor }));
+  };
+
+  // Lista única de ciudades ordenada alfabéticamente
+  const ciudadesDisponibles = [...new Map(
+    ciudades.filter((c) => c.ciudad).map((c) => [String(c.ciudad).trim(), c])
+  ).values()].sort((a, b) => String(a.ciudad).localeCompare(String(b.ciudad), 'es'));
+
+  // Opciones del selector de ciudad, incluyendo el valor actual aunque no esté registrado.
+  const opcionesCiudad = (valorActual) => (
+    <>
+      <option value="">-- Selecciona ciudad / destino --</option>
+      {valorActual && !ciudadesDisponibles.some((c) => c.ciudad === valorActual) && (
+        <option value={valorActual}>{valorActual} (actual)</option>
+      )}
+      {ciudadesDisponibles.map((c) => (
+        <option key={c.id ?? c.ciudad} value={c.ciudad}>
+          {c.ciudad}{c.departamento ? ` — ${c.departamento}` : ''}
+        </option>
+      ))}
+      <option value="__nuevo__">➕ Registrar nuevo destino…</option>
+    </>
+  );
 
   const guardar = async (e) => {
     e.preventDefault();
     try {
+      // Si el celular no está en el registro de clientes, se pide registrarlo en el modal.
+      const celLimpio = soloDigitos(form.celular_cliente);
+      const celOriginal = soloDigitos(editando?.venta?.celular_cliente || '');
+      const registrado = clientes.some((c) => soloDigitos(c.celular) === celLimpio);
+      const esNuevaVenta = !editando?.venta;
+      if (celLimpio && !registrado && (esNuevaVenta || celLimpio !== celOriginal)) {
+        abrirModalNuevoCliente(form.celular_cliente);
+        avisar('info', 'Ese celular no está registrado. Registra al nuevo cliente para continuar.');
+        return;
+      }
       if (form.estado === 'S') {
         if (!editando.venta) {
           setEditando(null);
@@ -197,7 +405,6 @@ export default function Ventas({ fardos, avisar }) {
         return;
       }
       await api.post('/api/ventas', { producto_id: editando.id, ...form });
-      await registrarClienteDesdeVenta(form);
       avisar('exito', 'Venta guardada.');
       setEditando(null);
       cargar(fardoId);
@@ -557,8 +764,18 @@ export default function Ventas({ fardos, avisar }) {
             </div>
             <div>
               <label>Celular cliente</label>
-              <input name="celular_cliente" value={form.celular_cliente} onChange={(e) => cambiarCelular(e.target.value)} />
+              <input name="celular_cliente" value={form.celular_cliente} onChange={(e) => cambiarCelular(e.target.value)} onBlur={alSalirCelular} />
               {clienteHint && <small className="hint">{clienteHint}</small>}
+              {celularNoRegistrado && (
+                <button
+                  type="button"
+                  className="btn-blue"
+                  style={{ marginTop: 8 }}
+                  onClick={() => abrirModalNuevoCliente(form.celular_cliente)}
+                >
+                  ➕ Registrar al cliente
+                </button>
+              )}
             </div>
             <div>
               <label>Nombre cliente</label>
@@ -566,7 +783,9 @@ export default function Ventas({ fardos, avisar }) {
             </div>
             <div>
               <label>Ciudad</label>
-              <input name="ciudad" value={form.ciudad} onChange={cambiar} />
+              <select name="ciudad" value={form.ciudad} onChange={(e) => elegirCiudadVenta(e.target.value)}>
+                {opcionesCiudad(form.ciudad)}
+              </select>
             </div>
             <div>
               <label>Estado</label>
@@ -687,6 +906,92 @@ export default function Ventas({ fardos, avisar }) {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {modalNuevoCliente && (
+        <div className="modal-fondo" onClick={() => setModalNuevoCliente(false)}>
+          <div className="modal-producto" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-cabecera">
+              <h3>🆕 Registrar nuevo cliente</h3>
+              <button type="button" className="modal-cerrar" onClick={() => setModalNuevoCliente(false)}>✕ Cerrar</button>
+            </div>
+            <div style={{ padding: '6px 18px 0' }}>
+              <p className="hint" style={{ margin: '6px 0 0' }}>
+                El celular <strong>{nuevoCliente.celular || '—'}</strong> no está registrado en la base de clientes. Completa los datos para registrarlo.
+              </p>
+            </div>
+            <form onSubmit={guardarNuevoCliente} style={{ padding: '14px 18px 18px' }}>
+              <div className="grid2">
+                <div>
+                  <label>Celular</label>
+                  <input name="celular" value={nuevoCliente.celular} onChange={cambiarCampoNuevoCliente} required />
+                </div>
+                <div>
+                  <label>Ciudad</label>
+                  <select name="ciudad" value={nuevoCliente.ciudad} onChange={(e) => elegirCiudadNuevoCliente(e.target.value)}>
+                    {opcionesCiudad(nuevoCliente.ciudad)}
+                  </select>
+                </div>
+                <div>
+                  <label>Nombre *</label>
+                  <input name="nombre" value={nuevoCliente.nombre} onChange={cambiarCampoNuevoCliente} required />
+                </div>
+                <div>
+                  <label>Apellido Paterno</label>
+                  <input name="apellido_paterno" value={nuevoCliente.apellido_paterno} onChange={cambiarCampoNuevoCliente} />
+                </div>
+                <div>
+                  <label>Apellido Materno</label>
+                  <input name="apellido_materno" value={nuevoCliente.apellido_materno} onChange={cambiarCampoNuevoCliente} />
+                </div>
+              </div>
+              <div className="actions" style={{ marginTop: 14 }}>
+                <button type="submit" className="btn-blue" disabled={guardandoCliente}>
+                  {guardandoCliente ? 'Registrando...' : '💾 Registrar cliente'}
+                </button>
+                <button type="button" onClick={() => setModalNuevoCliente(false)}>Cancelar</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {modalNuevoDestino && (
+        <div className="modal-fondo" onClick={() => setModalNuevoDestino(false)}>
+          <div className="modal-producto" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-cabecera">
+              <h3>🗺️ Registrar nuevo destino</h3>
+              <button type="button" className="modal-cerrar" onClick={() => setModalNuevoDestino(false)}>✕ Cerrar</button>
+            </div>
+            <form onSubmit={guardarNuevoDestino} style={{ padding: '14px 18px 18px' }}>
+              <div className="grid2">
+                <div>
+                  <label>Ciudad / Destino *</label>
+                  <input name="ciudad" value={nuevoDestino.ciudad} onChange={cambiarCampoNuevoDestino} required autoFocus />
+                </div>
+                <div>
+                  <label>Departamento</label>
+                  <select name="departamento" value={nuevoDestino.departamento} onChange={cambiarCampoNuevoDestino}>
+                    <option value="">-- Selecciona Departamento --</option>
+                    {DEPARTAMENTOS_BOLIVIA.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="full">
+                  <label>Detalle / Notas (opcional)</label>
+                  <input name="detalle" value={nuevoDestino.detalle} onChange={cambiarCampoNuevoDestino} placeholder="Ej: Terminal de buses, envío por encomienda..." />
+                </div>
+              </div>
+              <div className="actions" style={{ marginTop: 14 }}>
+                <button type="submit" className="btn-blue" disabled={guardandoDestino}>
+                  {guardandoDestino ? 'Registrando...' : '💾 Guardar destino'}
+                </button>
+                <button type="button" onClick={() => setModalNuevoDestino(false)}>Cancelar</button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

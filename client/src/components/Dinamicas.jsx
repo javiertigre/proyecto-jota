@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { generarExcel } from '../excel.js';
 import Paginacion from './Paginacion.jsx';
@@ -238,6 +238,16 @@ export default function Dinamicas({ avisar }) {
   const [lista, setLista] = useState([]);
   const [valores, setValores] = useState([]);
   const [clientes, setClientes] = useState([]);
+  // Índice celular -> cliente para búsquedas instantáneas al escribir el celular
+  // (se reconstruye solo cuando cambia la lista de clientes)
+  const clientesPorCelular = useMemo(() => {
+    const mapa = new Map();
+    clientes.forEach((c) => {
+      const clave = soloDigitos(c.celular);
+      if (clave && !mapa.has(clave)) mapa.set(clave, c);
+    });
+    return mapa;
+  }, [clientes]);
   const [clienteHint, setClienteHint] = useState('');
   const [clienteInfo, setClienteInfo] = useState(null);
   const [dinamicaSel, setDinamicaSel] = useState(() => {
@@ -543,37 +553,38 @@ export default function Dinamicas({ avisar }) {
 
   const cambiarCelular = (valor) => {
     const celLimpio = soloDigitos(valor);
-    setForm((prev) => {
-      if (!celLimpio) {
-        setClienteHint('');
-        setClienteInfo(null);
-        return { ...prev, celular_cliente: valor, nombre_completo: '' };
-      }
 
-      // 1. Buscar en Clientes registrados (comparando solo dígitos)
-      const c = clientes.find((x) => soloDigitos(x.celular) === celLimpio);
-      if (c) {
-        const nombreCompleto = nombreDesdeCliente(c);
-        setClienteHint('✓ Cliente registrado: ' + nombreCompleto);
-        setClienteInfo({
-          existente: true,
-          nombre: nombreCompleto,
-          celular: c.celular,
-          ciudad: c.ciudad || ''
-        });
-        return {
-          ...prev,
-          celular_cliente: valor,
-          nombre_completo: nombreCompleto
-        };
-      }
-
-      // 2. Si no está en Clientes, no autocompletar con datos de otras búsquedas:
-      //    se dejan las casillas vacías para que se escriba el nuevo registro.
-      setClienteHint('Celular no registrado. Escribe el nombre completo del nuevo cliente.');
+    if (!celLimpio) {
+      setClienteHint('');
       setClienteInfo(null);
-      return { ...prev, celular_cliente: valor, nombre_completo: '' };
-    });
+      setForm((prev) => ({ ...prev, celular_cliente: valor, nombre_completo: '' }));
+      return;
+    }
+
+    // 1. Buscar en Clientes registrados (comparando solo dígitos)
+    const c = clientesPorCelular.get(celLimpio);
+    if (c) {
+      const nombreCompleto = nombreDesdeCliente(c);
+      setClienteHint('✓ Cliente registrado: ' + nombreCompleto);
+      setClienteInfo({
+        existente: true,
+        nombre: nombreCompleto,
+        celular: c.celular,
+        ciudad: c.ciudad || ''
+      });
+      setForm((prev) => ({
+        ...prev,
+        celular_cliente: valor,
+        nombre_completo: nombreCompleto
+      }));
+      return;
+    }
+
+    // 2. Si no está en Clientes, no autocompletar con datos de otras búsquedas:
+    //    se dejan las casillas vacías para que se escriba el nuevo registro.
+    setClienteHint('Celular no registrado. Escribe el nombre completo del nuevo cliente.');
+    setClienteInfo(null);
+    setForm((prev) => ({ ...prev, celular_cliente: valor, nombre_completo: '' }));
   };
 
   const alSalirCelular = async () => {
@@ -1199,13 +1210,13 @@ export default function Dinamicas({ avisar }) {
             background: #ffffff;
             box-sizing: border-box;
             text-align: center;
-            height: 28mm;
+            /* Altura automática: el cuadro se ajusta al contenido (pegado a las letras) */
+            height: auto;
+            min-height: 0;
           }
-          .cols-8 .ticket {
-            height: 25mm;
-          }
+          .cols-8 .ticket,
           .cols-6 .ticket {
-            height: 38mm;
+            height: auto;
           }
 
           .ticket-header {
@@ -1235,7 +1246,7 @@ export default function Dinamicas({ avisar }) {
             flex-direction: column;
             justify-content: center;
             align-items: center;
-            padding: 1px 2px 2px;
+            padding: 1px 2px;
             text-align: center;
             min-width: 0;
           }
@@ -1244,7 +1255,7 @@ export default function Dinamicas({ avisar }) {
             font-weight: 900;
             color: #dc2626;
             line-height: 1;
-            margin: 1px 0;
+            margin: 0;
           }
           .cols-8 .ticket-numero {
             font-size: 14px;
@@ -1257,7 +1268,7 @@ export default function Dinamicas({ avisar }) {
             font-size: 8.5px;
             font-weight: 800;
             color: #1d4ed8;
-            margin: 1px 0;
+            margin: 0;
             line-height: 1;
             white-space: nowrap;
           }
@@ -1269,7 +1280,7 @@ export default function Dinamicas({ avisar }) {
           }
 
           .ticket-cliente {
-            font-size: 7.5px;
+            font-size: 8.5px;
             font-weight: 700;
             color: #111827;
             line-height: 1.1;
@@ -1281,10 +1292,10 @@ export default function Dinamicas({ avisar }) {
             -webkit-box-orient: vertical;
           }
           .cols-8 .ticket-cliente {
-            font-size: 7px;
+            font-size: 8px;
           }
           .cols-6 .ticket-cliente {
-            font-size: 9px;
+            font-size: 10px;
           }
 
           .ticket-dinamica {

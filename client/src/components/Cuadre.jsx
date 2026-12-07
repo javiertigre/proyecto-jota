@@ -42,6 +42,13 @@ export default function Cuadre({ avisar }) {
   const [editForm, setEditForm] = useState({ celular: '', nombre_cliente: '' });
   const [guardandoId, setGuardandoId] = useState(null);
   const [comprobandoId, setComprobandoId] = useState(null);
+  const [celularNoRegistrado, setCelularNoRegistrado] = useState(false);
+  // Modal para registrar un nuevo cliente desde el cuadre
+  const [modalNuevoCliente, setModalNuevoCliente] = useState(false);
+  const [nuevoCliente, setNuevoCliente] = useState({
+    nombre: '', apellido_paterno: '', apellido_materno: '', ciudad: '', celular: ''
+  });
+  const [guardandoCliente, setGuardandoCliente] = useState(false);
   const inputArchivo = useRef(null);
 
   const cargar = async () => {
@@ -180,15 +187,20 @@ export default function Cuadre({ avisar }) {
   const iniciarEdicion = (r) => {
     setEditId(r.id);
     setEditForm({ celular: r.celular || '', nombre_cliente: r.nombre_cliente || '' });
+    const encontrado = buscarCliente(r.celular);
+    setCelularNoRegistrado(!encontrado && claveCelular(r.celular).length >= 6);
   };
 
   const cancelarEdicion = () => {
     setEditId(null);
     setEditForm({ celular: '', nombre_cliente: '' });
+    setCelularNoRegistrado(false);
   };
 
   const cambiarCelular = (valor) => {
     const encontrado = buscarCliente(valor);
+    const clave = claveCelular(valor);
+    setCelularNoRegistrado(!encontrado && clave.length >= 6);
     setEditForm((f) => ({
       ...f,
       celular: valor,
@@ -196,6 +208,71 @@ export default function Cuadre({ avisar }) {
       // Si no existe, se deja vacío para escribirlo y registrarlo al guardar.
       nombre_cliente: encontrado ? nombreCompleto(encontrado) : ''
     }));
+  };
+
+  // Abre el modal para registrar al cliente cuyo celular no está en la base de clientes.
+  const abrirModalNuevoCliente = () => {
+    const nombreActual = String(editForm.nombre_cliente || '').trim();
+    const partes = nombreActual ? dividirNombreCompleto(nombreActual) : { nombre: '', apellido_paterno: '', apellido_materno: '' };
+    setNuevoCliente({
+      nombre: partes.nombre === 'Cliente' ? '' : (partes.nombre || ''),
+      apellido_paterno: partes.apellido_paterno === '—' ? '' : (partes.apellido_paterno || ''),
+      apellido_materno: partes.apellido_materno || '',
+      ciudad: '',
+      celular: editForm.celular || ''
+    });
+    setModalNuevoCliente(true);
+  };
+
+  const cambiarCampoNuevoCliente = (e) =>
+    setNuevoCliente((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+
+  // Registra al nuevo cliente y completa el nombre en la fila que se está editando.
+  const guardarNuevoCliente = async (e) => {
+    e.preventDefault();
+    const celLimpio = soloDigitos(nuevoCliente.celular);
+    if (!celLimpio) {
+      avisar('error', 'Ingresa el celular del cliente.');
+      return;
+    }
+    if (!String(nuevoCliente.nombre || '').trim()) {
+      avisar('error', 'Ingresa al menos el nombre del cliente.');
+      return;
+    }
+    setGuardandoCliente(true);
+    const nombreComp = [nuevoCliente.nombre, nuevoCliente.apellido_paterno, nuevoCliente.apellido_materno]
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+      .join(' ');
+    try {
+      await api.post('/api/clientes', {
+        nombre: String(nuevoCliente.nombre || '').trim(),
+        apellido_paterno: String(nuevoCliente.apellido_paterno || '').trim(),
+        apellido_materno: String(nuevoCliente.apellido_materno || '').trim(),
+        ciudad: String(nuevoCliente.ciudad || '').trim(),
+        celular: String(nuevoCliente.celular || '').trim()
+      });
+      const rl = await api.get('/api/clientes').catch(() => null);
+      if (rl) setClientes(rl.clientes || []);
+      setEditForm((f) => ({ ...f, celular: nuevoCliente.celular, nombre_cliente: nombreComp }));
+      setCelularNoRegistrado(false);
+      setModalNuevoCliente(false);
+      avisar('exito', 'Cliente registrado correctamente.');
+    } catch (err) {
+      // Si ya estaba registrado en otro dispositivo, se recarga y se completa igual.
+      if (/ya se encuentra registrado/i.test(err.message || '')) {
+        const rl = await api.get('/api/clientes').catch(() => null);
+        if (rl) setClientes(rl.clientes || []);
+        setEditForm((f) => ({ ...f, celular: nuevoCliente.celular, nombre_cliente: nombreComp }));
+        setCelularNoRegistrado(false);
+        setModalNuevoCliente(false);
+        avisar('info', 'Ese cliente ya estaba registrado.');
+      } else {
+        avisar('error', err.message);
+      }
+    } finally {
+      setGuardandoCliente(false);
+    }
   };
 
   const guardarEdicion = async (r) => {
@@ -417,12 +494,24 @@ export default function Cuadre({ avisar }) {
                             <td data-label="Gastos" className="cuadre-monto gasto">{r.gasto !== null && r.gasto !== undefined ? dinero(r.gasto) : '—'}</td>
                             <td data-label="Celular">
                               {editando ? (
-                                <input
-                                  className="cuadre-input"
-                                  value={editForm.celular}
-                                  onChange={(e) => cambiarCelular(e.target.value)}
-                                  placeholder="Celular"
-                                />
+                                <>
+                                  <input
+                                    className="cuadre-input"
+                                    value={editForm.celular}
+                                    onChange={(e) => cambiarCelular(e.target.value)}
+                                    placeholder="Celular"
+                                  />
+                                  {celularNoRegistrado && (
+                                    <button
+                                      type="button"
+                                      className="btn-blue cuadre-accion"
+                                      style={{ marginTop: 6 }}
+                                      onClick={abrirModalNuevoCliente}
+                                    >
+                                      ➕ Registrar al cliente
+                                    </button>
+                                  )}
+                                </>
                               ) : (r.celular || '—')}
                             </td>
                             <td data-label="Nombre Cliente">
@@ -478,6 +567,52 @@ export default function Cuadre({ avisar }) {
               <Paginacion total={filtrados.length} pagina={pagina} setPagina={setPagina} porPagina={POR_PAGINA} />
             </>
           )}
+        </div>
+      )}
+
+      {modalNuevoCliente && (
+        <div className="modal-fondo" onClick={() => setModalNuevoCliente(false)}>
+          <div className="modal-producto" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-cabecera">
+              <h3>🆕 Registrar nuevo cliente</h3>
+              <button type="button" className="modal-cerrar" onClick={() => setModalNuevoCliente(false)}>✕ Cerrar</button>
+            </div>
+            <div style={{ padding: '6px 18px 0' }}>
+              <p className="hint" style={{ margin: '6px 0 0' }}>
+                El celular <strong>{nuevoCliente.celular || '—'}</strong> no está registrado en la base de clientes. Completa los datos para registrarlo.
+              </p>
+            </div>
+            <form onSubmit={guardarNuevoCliente} style={{ padding: '14px 18px 18px' }}>
+              <div className="grid2">
+                <div>
+                  <label>Celular</label>
+                  <input name="celular" value={nuevoCliente.celular} onChange={cambiarCampoNuevoCliente} required />
+                </div>
+                <div>
+                  <label>Ciudad</label>
+                  <input name="ciudad" value={nuevoCliente.ciudad} onChange={cambiarCampoNuevoCliente} />
+                </div>
+                <div>
+                  <label>Nombre *</label>
+                  <input name="nombre" value={nuevoCliente.nombre} onChange={cambiarCampoNuevoCliente} required />
+                </div>
+                <div>
+                  <label>Apellido Paterno</label>
+                  <input name="apellido_paterno" value={nuevoCliente.apellido_paterno} onChange={cambiarCampoNuevoCliente} />
+                </div>
+                <div>
+                  <label>Apellido Materno</label>
+                  <input name="apellido_materno" value={nuevoCliente.apellido_materno} onChange={cambiarCampoNuevoCliente} />
+                </div>
+              </div>
+              <div className="actions" style={{ marginTop: 14 }}>
+                <button type="submit" className="btn-blue" disabled={guardandoCliente}>
+                  {guardandoCliente ? 'Registrando...' : '💾 Registrar cliente'}
+                </button>
+                <button type="button" onClick={() => setModalNuevoCliente(false)}>Cancelar</button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </>
