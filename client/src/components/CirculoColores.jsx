@@ -8,11 +8,22 @@ const PALETA_COLORES = [
   '#f43f5e', '#059669', '#0284c7', '#7c3aed', '#db2777'
 ];
 
-// Guarda en el navegador los números que ya salieron, separados por dinámica.
-const STORAGE_KEY_GANADOS = 'circulo_colores_ganados';
+// Guarda en el navegador los clientes que ya salieron, separados por dinámica.
+const STORAGE_KEY_GANADOS = 'circulo_colores_ganados_clientes_v1';
 
-// Identificador estable de un boleto dentro de la ruleta.
-const claveTicket = (t) => String(t.numero != null ? t.numero : t.numeroTexto);
+const soloDigitos = (v) => String(v || '').replace(/\D/g, '');
+const normalizarTexto = (v) =>
+  String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+// Identificador del cliente dentro de la ruleta: se usa el celular para que
+// un mismo cliente (aunque tenga varios números de boleto) no vuelva a salir.
+const claveCliente = (t) => {
+  const cel = soloDigitos(t && t.celular);
+  if (cel) return 'cel:' + cel;
+  const nom = normalizarTexto(t && t.cliente);
+  if (nom) return 'nom:' + nom;
+  return 'ticket:' + String(t && t.numero != null ? t.numero : t && t.numeroTexto);
+};
 
 export default function CirculoColores({
   onCerrar,
@@ -35,7 +46,7 @@ export default function CirculoColores({
   const [ganador, setGanador] = useState(null);
   const [mostrarModalGanador, setMostrarModalGanador] = useState(false);
   const [historialGanadores, setHistorialGanadores] = useState([]);
-  // Números que ya salieron, agrupados por dinámica (persistidos en el navegador).
+  // Clientes que ya salieron, agrupados por dinámica (persistidos en el navegador).
   const [ganadosPorDinamica, setGanadosPorDinamica] = useState(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_GANADOS) || '{}');
@@ -88,8 +99,8 @@ export default function CirculoColores({
 
     const desglosados = desglosarTickets ? desglosarTickets(items) : [];
 
-    // Quitar los números que ya fueron sorteados en esta dinámica.
-    const disponibles = desglosados.filter((t) => !ganadosSet.has(claveTicket(t)));
+    // Quitar todos los números de los clientes que ya fueron sorteados.
+    const disponibles = desglosados.filter((t) => !ganadosSet.has(claveCliente(t)));
 
     // Ordenar por número ascendente
     disponibles.sort((a, b) => (Number(a.numero) || 0) - (Number(b.numero) || 0));
@@ -448,8 +459,8 @@ export default function CirculoColores({
             { ...elegido, hora: new Date().toLocaleTimeString() },
             ...prev
           ]);
-          // Excluir el número ganador de los próximos giros.
-          marcarGanado(claveTicket(elegido));
+          // Excluir al cliente ganador (y todos sus números) de los próximos giros.
+          marcarGanado(claveCliente(elegido));
           reproducirFanfarria();
           // MOSTRAR POPUP/MODAL CELEBRATORIO DE GANADOR INMEDIATAMENTE
           setMostrarModalGanador(true);
@@ -666,7 +677,7 @@ export default function CirculoColores({
                 border: '1px solid #a7f3d0'
               }}
             >
-              🎟️ {totalTickets} en la ruleta{totalGanados > 0 ? ` · 🏆 ${totalGanados} ya salieron` : ''}
+              🎟️ {totalTickets} en la ruleta{totalGanados > 0 ? ` · 🏆 ${totalGanados} cliente${totalGanados === 1 ? '' : 's'} ya salió` : ''}
             </div>
           </div>
         </div>
@@ -786,7 +797,7 @@ export default function CirculoColores({
               type="button"
               onClick={resetearSorteo}
               disabled={girando || totalGanados === 0}
-              title="Volver a incluir en el sorteo a todos los números que ya salieron"
+              title="Volver a incluir en el sorteo a todos los clientes que ya salieron"
               style={{
                 marginTop: 10,
                 width: '100%',
@@ -1356,7 +1367,7 @@ export default function CirculoColores({
                   boxShadow: girando || totalTickets === 0 ? 'none' : '0 4px 12px rgba(234, 88, 12, 0.3)'
                 }}
               >
-                {totalTickets === 0 ? '✅ Ya salieron todos los números' : '🎲 Girar ruleta de nuevo'}
+                {totalTickets === 0 ? '✅ Ya salieron todos los clientes' : '🎲 Girar ruleta de nuevo'}
               </button>
 
               <button
