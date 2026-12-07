@@ -158,7 +158,8 @@ function claveCelular(valor) {
   return digitos.length > 8 ? digitos.slice(-8) : digitos;
 }
 
-// Impide registrar dos veces el mismo celular: en la misma fecha o si ya tiene una entrega pendiente.
+// Impide registrar dos veces el mismo celular en la MISMA fecha.
+// El mismo cliente/celular sí puede registrarse en fechas distintas.
 async function validarCelularUnico(payload, excluirId) {
   const clave = claveCelular(payload.cliente_celular);
   const mismoCliente = payload.cliente_id !== null && payload.cliente_id !== undefined
@@ -174,19 +175,16 @@ async function validarCelularUnico(payload, excluirId) {
   const duplicado = (data || []).find((r) => {
     if (String(r.id) === String(excluirId || '')) return false;
     const mismaFecha = String(r.fecha_entrega || '') === String(payload.fecha_entrega || '');
-    const pendiente = r.estado !== 'E';
     const mismoCelular = claveCelular(r.cliente_celular) === clave;
     const mismoIdCliente = mismoCliente && String(r.cliente_id || '') === mismoCliente;
-    return (mismoCelular || mismoIdCliente) && (mismaFecha || pendiente);
+    // Solo se considera duplicado si es el mismo cliente/celular EN LA MISMA FECHA.
+    return (mismoCelular || mismoIdCliente) && mismaFecha;
   });
   if (duplicado) {
     throw new Error(
       'Ya existe una entrega registrada con el celular ' + String(payload.cliente_celular).trim() +
       (duplicado.cliente_nombre ? ' (' + duplicado.cliente_nombre + ')' : '') +
-      (String(duplicado.fecha_entrega || '') === String(payload.fecha_entrega || '')
-        ? ' en esta fecha.'
-        : ' con estado pendiente (fecha ' + String(duplicado.fecha_entrega || '') + ').') +
-      ' No se puede registrar dos veces el mismo celular.'
+      ' en esta fecha. Puedes registrarlo en otra fecha.'
     );
   }
 }
