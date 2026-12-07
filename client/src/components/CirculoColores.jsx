@@ -8,6 +8,12 @@ const PALETA_COLORES = [
   '#f43f5e', '#059669', '#0284c7', '#7c3aed', '#db2777'
 ];
 
+// Guarda en el navegador los números que ya salieron, separados por dinámica.
+const STORAGE_KEY_GANADOS = 'circulo_colores_ganados';
+
+// Identificador estable de un boleto dentro de la ruleta.
+const claveTicket = (t) => String(t.numero != null ? t.numero : t.numeroTexto);
+
 export default function CirculoColores({
   onCerrar,
   dinamicaInicial,
@@ -29,6 +35,16 @@ export default function CirculoColores({
   const [ganador, setGanador] = useState(null);
   const [mostrarModalGanador, setMostrarModalGanador] = useState(false);
   const [historialGanadores, setHistorialGanadores] = useState([]);
+  // Números que ya salieron, agrupados por dinámica (persistidos en el navegador).
+  const [ganadosPorDinamica, setGanadosPorDinamica] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_GANADOS) || '{}');
+      return raw && typeof raw === 'object' ? raw : {};
+    } catch {
+      return {};
+    }
+  });
+  const claveDinamica = dinamicaSel || 'todas';
 
   // Detectar ancho de pantalla para diseño 100% responsivo en celulares
   const [anchoPantalla, setAnchoPantalla] = useState(() =>
@@ -52,7 +68,13 @@ export default function CirculoColores({
   const audioCtxRef = useRef(null);
   const ultimoSectorTickRef = useRef(-1);
 
-  // Obtener los tickets desglosados según la dinámica seleccionada y el filtro
+  const ganadosSet = useMemo(
+    () => new Set(ganadosPorDinamica[claveDinamica] || []),
+    [ganadosPorDinamica, claveDinamica]
+  );
+
+  // Obtener los tickets desglosados según la dinámica seleccionada y el filtro,
+  // excluyendo a los que ya salieron sorteados.
   const tickets = useMemo(() => {
     let items = listaDinamicas || [];
     if (dinamicaSel) {
@@ -66,17 +88,57 @@ export default function CirculoColores({
 
     const desglosados = desglosarTickets ? desglosarTickets(items) : [];
 
+    // Quitar los números que ya fueron sorteados en esta dinámica.
+    const disponibles = desglosados.filter((t) => !ganadosSet.has(claveTicket(t)));
+
     // Ordenar por número ascendente
-    desglosados.sort((a, b) => (Number(a.numero) || 0) - (Number(b.numero) || 0));
+    disponibles.sort((a, b) => (Number(a.numero) || 0) - (Number(b.numero) || 0));
 
     // Asignar colores cíclicos
-    return desglosados.map((t, idx) => ({
+    return disponibles.map((t, idx) => ({
       ...t,
       color: PALETA_COLORES[idx % PALETA_COLORES.length]
     }));
-  }, [listaDinamicas, dinamicaSel, soloPendientes, desglosarTickets]);
+  }, [listaDinamicas, dinamicaSel, soloPendientes, desglosarTickets, ganadosSet]);
 
   const totalTickets = tickets.length;
+  const totalGanados = (ganadosPorDinamica[claveDinamica] || []).length;
+
+  const guardarGanadosEnNavegador = (nuevo) => {
+    try {
+      localStorage.setItem(STORAGE_KEY_GANADOS, JSON.stringify(nuevo));
+    } catch {
+      // Si el navegador bloquea localStorage, se mantiene solo en memoria.
+    }
+  };
+
+  // Marca un número como ya sorteado para que no vuelva a salir.
+  const marcarGanado = (clave) => {
+    setGanadosPorDinamica((prev) => {
+      const actuales = new Set(prev[claveDinamica] || []);
+      actuales.add(clave);
+      const nuevo = { ...prev, [claveDinamica]: [...actuales] };
+      guardarGanadosEnNavegador(nuevo);
+      return nuevo;
+    });
+  };
+
+  // Vuelve a incluir a todos los números en el sorteo y reinicia la ronda.
+  const resetearSorteo = () => {
+    if (girando) return;
+    if (totalGanados > 0 && !window.confirm('¿Volver a incluir a todos los participantes en el sorteo? Se reiniciará esta ronda.')) {
+      return;
+    }
+    setGanadosPorDinamica((prev) => {
+      const nuevo = { ...prev, [claveDinamica]: [] };
+      guardarGanadosEnNavegador(nuevo);
+      return nuevo;
+    });
+    setGanador(null);
+    setMostrarModalGanador(false);
+    setHistorialGanadores([]);
+    ultimoSectorTickRef.current = -1;
+  };
 
   // Sonidos con Web Audio API (100% nativo sin dependencias externas)
   const reproducirTick = () => {
@@ -386,6 +448,8 @@ export default function CirculoColores({
             { ...elegido, hora: new Date().toLocaleTimeString() },
             ...prev
           ]);
+          // Excluir el número ganador de los próximos giros.
+          marcarGanado(claveTicket(elegido));
           reproducirFanfarria();
           // MOSTRAR POPUP/MODAL CELEBRATORIO DE GANADOR INMEDIATAMENTE
           setMostrarModalGanador(true);
@@ -602,7 +666,7 @@ export default function CirculoColores({
                 border: '1px solid #a7f3d0'
               }}
             >
-              🎟️ {totalTickets} en la ruleta
+              🎟️ {totalTickets} en la ruleta{totalGanados > 0 ? ` · 🏆 ${totalGanados} ya salieron` : ''}
             </div>
           </div>
         </div>
@@ -716,6 +780,33 @@ export default function CirculoColores({
                 ? 'No hay números para girar'
                 : '¡GIRAR RULETA DE COLORES!'}
             </button>
+
+            {/* Botón para reiniciar el sorteo e incluir a todos otra vez */}
+            <button
+              type="button"
+              onClick={resetearSorteo}
+              disabled={girando || totalGanados === 0}
+              title="Volver a incluir en el sorteo a todos los números que ya salieron"
+              style={{
+                marginTop: 10,
+                width: '100%',
+                maxWidth: '380px',
+                padding: esMovil ? '10px 16px' : '11px 20px',
+                fontSize: esMovil ? '13px' : '14px',
+                fontWeight: 700,
+                color: girando || totalGanados === 0 ? '#94a3b8' : '#0f172a',
+                background: girando || totalGanados === 0 ? '#f1f5f9' : '#ffffff',
+                border: '2px solid ' + (girando || totalGanados === 0 ? '#e2e8f0' : '#0f172a'),
+                borderRadius: '10px',
+                cursor: girando || totalGanados === 0 ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8
+              }}
+            >
+              🔄 Resetear sorteo
+            </button>
           </div>
 
           {/* COLUMNA DERECHA: TARJETA DE GANADOR Y LISTA DE PARTICIPANTES */}
@@ -803,19 +894,19 @@ export default function CirculoColores({
                   <button
                     type="button"
                     onClick={girar}
-                    disabled={girando}
+                    disabled={girando || totalTickets === 0}
                     style={{
-                      background: '#0f172a',
+                      background: girando || totalTickets === 0 ? '#94a3b8' : '#0f172a',
                       color: '#ffffff',
                       border: 'none',
                       borderRadius: '6px',
                       padding: '7px 14px',
                       fontSize: '12px',
                       fontWeight: 700,
-                      cursor: 'pointer'
+                      cursor: girando || totalTickets === 0 ? 'not-allowed' : 'pointer'
                     }}
                   >
-                    🎲 Girar de nuevo
+                    {totalTickets === 0 ? '🎲 No quedan números' : '🎲 Girar de nuevo'}
                   </button>
 
                   <button
@@ -1244,25 +1335,28 @@ export default function CirculoColores({
                 type="button"
                 onClick={() => {
                   setMostrarModalGanador(false);
-                  girar();
+                  if (totalTickets > 0) girar();
                 }}
+                disabled={girando || totalTickets === 0}
                 style={{
-                  background: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
+                  background: girando || totalTickets === 0
+                    ? '#94a3b8'
+                    : 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
                   color: '#ffffff',
                   border: 'none',
                   borderRadius: '10px',
                   padding: '12px',
                   fontSize: '14px',
                   fontWeight: 800,
-                  cursor: 'pointer',
+                  cursor: girando || totalTickets === 0 ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 8,
-                  boxShadow: '0 4px 12px rgba(234, 88, 12, 0.3)'
+                  boxShadow: girando || totalTickets === 0 ? 'none' : '0 4px 12px rgba(234, 88, 12, 0.3)'
                 }}
               >
-                🎲 Girar ruleta de nuevo
+                {totalTickets === 0 ? '✅ Ya salieron todos los números' : '🎲 Girar ruleta de nuevo'}
               </button>
 
               <button
