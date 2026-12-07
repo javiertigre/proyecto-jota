@@ -41,6 +41,78 @@ const redondear2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const calcularSaldo = (precio, deposito, abonado) =>
   Math.max(0, redondear2((Number(precio) || 0) - (Number(deposito) || 0) - (Number(abonado) || 0)));
 
+// Al editar un cliente, actualiza las copias de sus datos (nombre, celular y ciudad)
+// que se guardan en las demás tablas del sistema, para que queden sincronizadas.
+async function propagarCambiosCliente(anterior, nuevo) {
+  if (!anterior || !nuevo) return;
+  const celAnterior = String(anterior.celular || '').trim();
+  const celNuevo = String(nuevo.celular || '').trim();
+  const nombreNuevo = [nuevo.nombre, nuevo.apellido_paterno, nuevo.apellido_materno]
+    .filter(Boolean).join(' ').trim();
+  const ciudadNueva = nuevo.ciudad ? String(nuevo.ciudad).trim() : null;
+  const tareas = [];
+
+  if (celAnterior) {
+    // Ventas registradas con el celular anterior
+    tareas.push(supabase.from('ventas').update({
+      nombre_cliente: nombreNuevo,
+      celular_cliente: celNuevo,
+      ciudad: ciudadNueva
+    }).eq('celular_cliente', celAnterior));
+
+    // Tabla antigua de productos (si se sigue usando)
+    tareas.push(supabase.from('productos').update({
+      nombre_cliente: nombreNuevo,
+      celular_cliente: celNuevo,
+      ciudad_cliente: ciudadNueva
+    }).eq('celular_cliente', celAnterior));
+
+    // Solicitudes de entrega (solo guardan celular)
+    tareas.push(supabase.from('solicitudes_entrega').update({
+      celular_cliente: celNuevo
+    }).eq('celular_cliente', celAnterior));
+
+    // Dinámicas / boletos
+    tareas.push(supabase.from('dinamicas').update({
+      nombre_completo: nombreNuevo,
+      celular_cliente: celNuevo
+    }).eq('celular_cliente', celAnterior));
+
+    // Cuadre (registros bancarios) sin cliente_id vinculado
+    tareas.push(supabase.from('cuadre_registros').update({
+      nombre_cliente: nombreNuevo,
+      celular: celNuevo
+    }).eq('celular', celAnterior));
+
+    // Registro de entregas sin cliente_id vinculado
+    tareas.push(supabase.from('registro_entregas').update({
+      cliente_nombre: nombreNuevo,
+      cliente_celular: celNuevo
+    }).eq('cliente_celular', celAnterior));
+  }
+
+  // Filas ya vinculadas por cliente_id
+  tareas.push(supabase.from('cuadre_registros').update({
+    nombre_cliente: nombreNuevo,
+    celular: celNuevo
+  }).eq('cliente_id', anterior.id));
+
+  tareas.push(supabase.from('registro_entregas').update({
+    cliente_nombre: nombreNuevo,
+    cliente_celular: celNuevo
+  }).eq('cliente_id', anterior.id));
+
+  // Se ejecutan en paralelo; las tablas inexistentes (aún no creadas) no bloquean la edición.
+  const resultados = await Promise.allSettled(tareas);
+  resultados.forEach((res) => {
+    if (res.status === 'rejected') {
+      console.warn('No se pudo propagar el cambio de cliente:', res.reason?.message || res.reason);
+    } else if (res.value?.error && !esFaltaTabla(res.value.error)) {
+      console.warn('No se pudo propagar el cambio de cliente:', res.value.error.message);
+    }
+  });
+}
+
 
 // Fecha local del dispositivo (evita que de noche se guarde el día siguiente por usar UTC)
 function hoyLocalISO() {
@@ -746,6 +818,9 @@ async function route(method, rawPath, body) {
     const cel = String(celular).trim();
     const { data: otro } = await supabase.from('clientes').select('id').eq('celular', cel).neq('id', m[1]).limit(1);
     if (otro && otro.length) throw new Error('¡El cliente ya se encuentra registrado!');
+    // Datos previos para saber qué celular/nombre tenían los registros relacionados.
+    const { data: previos } = await supabase.from('clientes').select('*').eq('id', m[1]).limit(1);
+    const anterior = (previos && previos[0]) || null;
     const { data, error } = await supabase.from('clientes').update({
       nombre: String(nombre).trim(),
       apellido_paterno: String(apellido_paterno).trim(),
@@ -755,6 +830,8 @@ async function route(method, rawPath, body) {
     }).eq('id', m[1]).select();
     if (error) throw new Error(error.message);
     if (!data || !data.length) throw new Error('Sin permiso en la base de datos (revisa RLS).');
+    // Sincroniza nombre, celular y ciudad en ventas, cuadre, dinámicas, entregas, etc.
+    await propagarCambiosCliente(anterior, data[0]);
     return { ok: true, cliente: data[0] };
   }
 
