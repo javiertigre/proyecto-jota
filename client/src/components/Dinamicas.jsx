@@ -22,6 +22,7 @@ const vacio = {
 
 const STORAGE_KEY_ENTREGADOS = 'dinamicas_tickets_entregados';
 const STORAGE_KEY_TICKETS_ENVIADOS = 'dinamicas_tickets_enviados_whatsapp';
+const STORAGE_KEY_MENSAJE_TICKETS = 'dinamicas_mensaje_tickets_whatsapp';
 
 // Cada Bs 40 de compra genera 1 número de ticket
 const MONTO_POR_TICKET = 40;
@@ -92,12 +93,22 @@ const extraerNumerosDeRegistro = (rec) => {
   return [...new Set(nums)].sort((a, b) => a - b);
 };
 
-const construirMensajeTickets = (tickets) =>
+const MENSAJE_TICKETS_DEFAULT =
   'Buena Noche Caserit@, El presente mensaje es para agradecerle por las compras que realizo en nuestra tienda virtual Capricornio. ' +
   'Conforme la dinamica en la que estamos "BLACK FRIDAY", por cada 40Bs. de sus compritas, se le asigno los siguientes numeros: ' +
-  (tickets || []).join(', ') +
+  '{tickets}' +
   '. Estos numeros son para el sorteo del dia VIERNES 27 de Noviembre a partir de las 20:30, recuerde el unico requisito es estar presente en el LIVE. ' +
   'Esperamos su presencia!!!. Tenga un descanso reparador.';
+
+// El marcador {tickets} indica donde se insertan los numeros de ticket del cliente.
+const construirMensajeTickets = (tickets, plantilla) => {
+  const lista = (tickets || []).join(', ');
+  const texto = String(plantilla || '').trim() ? plantilla : MENSAJE_TICKETS_DEFAULT;
+  if (texto.includes('{tickets}')) {
+    return texto.replace(/\{tickets\}/g, lista);
+  }
+  return texto;
+};
 
 const formatearListaTickets = (numeros) => {
   const nums = [...new Set((numeros || []).map(Number).filter((n) => !isNaN(n)))].sort((a, b) => a - b);
@@ -279,6 +290,15 @@ export default function Dinamicas({ avisar }) {
   const [nuevoClienteNombre, setNuevoClienteNombre] = useState('');
   const [guardandoCambioCliente, setGuardandoCambioCliente] = useState(false);
   const [verEnvioTickets, setVerEnvioTickets] = useState(false);
+  const [modalEditarMensaje, setModalEditarMensaje] = useState(false);
+  const [mensajeEnEdicion, setMensajeEnEdicion] = useState('');
+  const [plantillaMensaje, setPlantillaMensaje] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY_MENSAJE_TICKETS) || MENSAJE_TICKETS_DEFAULT;
+    } catch {
+      return MENSAJE_TICKETS_DEFAULT;
+    }
+  });
   const [enviadosTickets, setEnviadosTickets] = useState(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(STORAGE_KEY_TICKETS_ENVIADOS) || '[]'));
@@ -863,6 +883,33 @@ export default function Dinamicas({ avisar }) {
     }
   };
 
+  const abrirModalEditarMensaje = () => {
+    setMensajeEnEdicion(plantillaMensaje);
+    setModalEditarMensaje(true);
+  };
+
+  const cerrarModalEditarMensaje = () => {
+    setModalEditarMensaje(false);
+    setMensajeEnEdicion('');
+  };
+
+  const restaurarMensajeDefault = () => {
+    setMensajeEnEdicion(MENSAJE_TICKETS_DEFAULT);
+  };
+
+  const guardarMensajeEditado = () => {
+    if (!mensajeEnEdicion.trim()) {
+      avisar('error', 'El mensaje no puede estar vacío.');
+      return;
+    }
+    setPlantillaMensaje(mensajeEnEdicion);
+    try {
+      localStorage.setItem(STORAGE_KEY_MENSAJE_TICKETS, mensajeEnEdicion);
+    } catch { }
+    avisar('exito', 'Mensaje guardado correctamente.');
+    cerrarModalEditarMensaje();
+  };
+
   const enviarNumerosClienteTickets = (grupo) => {
     const cel = soloDigitos(grupo.celular);
     if (!cel) {
@@ -876,7 +923,7 @@ export default function Dinamicas({ avisar }) {
       return;
     }
 
-    const mensaje = construirMensajeTickets(tickets);
+    const mensaje = construirMensajeTickets(tickets, plantillaMensaje);
     const telefono = cel.length === 8 ? '591' + cel : cel;
 
     window.open('https://wa.me/' + telefono + '?text=' + encodeURIComponent(mensaje), '_blank');
@@ -2237,6 +2284,23 @@ export default function Dinamicas({ avisar }) {
                   <span style={{ fontSize: 12, background: '#dcfce7', color: '#166534', padding: '4px 10px', borderRadius: 12, fontWeight: 700 }}>
                     {clientesConTickets.length} cliente{clientesConTickets.length === 1 ? '' : 's'} con tickets
                   </span>
+                  <button
+                    type="button"
+                    onClick={abrirModalEditarMensaje}
+                    title="Editar el texto del mensaje que se envía por WhatsApp"
+                    style={{
+                      padding: '5px 12px',
+                      fontSize: 13,
+                      background: '#2563eb',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: 6,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ✏️ Editar Mensaje
+                  </button>
                   <button type="button" onClick={() => setVerEnvioTickets(false)} style={{ padding: '5px 12px', fontSize: 13 }}>
                     ✕ Cerrar
                   </button>
@@ -2696,6 +2760,87 @@ export default function Dinamicas({ avisar }) {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalEditarMensaje && (
+        <div className="modal-fondo" onClick={cerrarModalEditarMensaje}>
+          <div className="modal-entrega" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 660 }}>
+            <div className="modal-entrega-cabecera">
+              <div>
+                <h2>✏️ Editar Mensaje de Tickets</h2>
+                <p className="sub">Personaliza el texto que se enviará por WhatsApp a cada cliente.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-entrega-cerrar"
+                onClick={cerrarModalEditarMensaje}
+                title="Cerrar ventana"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-entrega-cuerpo">
+              <div style={{
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                borderRadius: 8,
+                padding: '10px 12px',
+                fontSize: 12.5,
+                color: '#1e3a8a',
+                lineHeight: 1.5,
+                marginBottom: 12
+              }}>
+                💡 Usa el marcador{' '}
+                <code style={{ background: '#dbeafe', padding: '1px 6px', borderRadius: 4, fontWeight: 700 }}>{'{tickets}'}</code>{' '}
+                para indicar dónde se insertarán automáticamente los números de ticket del cliente (ej: <em>#1, #2, #3</em>).
+              </div>
+
+              <textarea
+                value={mensajeEnEdicion}
+                onChange={(e) => setMensajeEnEdicion(e.target.value)}
+                rows={10}
+                style={{
+                  width: '100%',
+                  fontSize: 14,
+                  lineHeight: 1.5,
+                  padding: 12,
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  resize: 'vertical',
+                  fontFamily: 'inherit',
+                  boxSizing: 'border-box'
+                }}
+              />
+
+              {!mensajeEnEdicion.includes('{tickets}') && (
+                <small style={{ color: '#b45309', display: 'block', marginTop: 6 }}>
+                  ⚠️ El mensaje no incluye el marcador {'{tickets}'}; los números de ticket no se insertarán automáticamente.
+                </small>
+              )}
+
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', marginTop: 16 }}>
+                <button type="button" className="btn-secundario" onClick={restaurarMensajeDefault}>
+                  ↺ Restaurar por defecto
+                </button>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn-secundario" onClick={cerrarModalEditarMensaje}>
+                    ✕ Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={guardarMensajeEditado}
+                    disabled={!mensajeEnEdicion.trim()}
+                    style={{ minWidth: 150 }}
+                  >
+                    💾 Guardar Mensaje
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

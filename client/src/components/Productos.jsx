@@ -1,0 +1,500 @@
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../api.js';
+
+const formVacio = { nombre: '', descripcion: '' };
+// Cada cuánto avanza automáticamente el carrusel (ms)
+const AUTO_AVANCE_MS = 5000;
+
+function nombreDesdeArchivo(file) {
+  return String(file && file.name ? file.name : 'archivo');
+}
+
+export default function Productos({ esAdmin = false, avisar }) {
+  const [productos, setProductos] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [modalAbierto, setModalAbierto] = useState(false);
+  const [editId, setEditId] = useState(null);
+  const [form, setForm] = useState(formVacio);
+  const [mediaExistente, setMediaExistente] = useState([]);
+  const [archivosNuevos, setArchivosNuevos] = useState([]);
+  const [guardando, setGuardando] = useState(false);
+  const [carruseles, setCarruseles] = useState({});
+  const [medidas, setMedidas] = useState({});
+
+  const registrarMedida = (id, img) => {
+    if (!id || !img) return;
+    const w = img.naturalWidth || 0;
+    const h = img.naturalHeight || 0;
+    if (!w || !h) return;
+    setMedidas((prev) => {
+      const actual = prev[id];
+      if (actual && actual.w === w && actual.h === h) return prev;
+      return { ...prev, [id]: { w, h } };
+    });
+  };
+
+  const cargar = async () => {
+    try {
+      setCargando(true);
+      const r = await api.get('/api/catalogo');
+      setProductos(r.productos || []);
+    } catch (err) {
+      avisar('error', err.message);
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  useEffect(() => { cargar(); }, []);
+
+  // Avance automático del carrusel para cada producto con más de una foto/video
+  useEffect(() => {
+    if (!productos.length) return undefined;
+    const id = setInterval(() => {
+      setCarruseles((prev) => {
+        const siguiente = { ...prev };
+        let cambio = false;
+        productos.forEach((p) => {
+          const media = Array.isArray(p.media) ? p.media : [];
+          const total = media.length;
+          if (total <= 1) return;
+          const indiceActual = Math.min(prev[p.id] || 0, total - 1);
+          const actual = media[indiceActual];
+          // Si el elemento visible es un video, se espera a que termine (onEnded)
+          if (actual && actual.tipo === 'video') return;
+          siguiente[p.id] = (indiceActual + 1) % total;
+          cambio = true;
+        });
+        return cambio ? siguiente : prev;
+      });
+    }, AUTO_AVANCE_MS);
+    return () => clearInterval(id);
+  }, [productos]);
+
+  const abrirNuevo = () => {
+    setEditId(null);
+    setForm(formVacio);
+    setMediaExistente([]);
+    setArchivosNuevos([]);
+    setModalAbierto(true);
+  };
+
+  const abrirEditar = (p) => {
+    setEditId(p.id);
+    setForm({ nombre: p.nombre || '', descripcion: p.descripcion || '' });
+    setMediaExistente(Array.isArray(p.media) ? p.media : []);
+    setArchivosNuevos([]);
+    setModalAbierto(true);
+  };
+
+  const cerrarModal = () => {
+    if (guardando) return;
+    setModalAbierto(false);
+    setEditId(null);
+    setForm(formVacio);
+    setMediaExistente([]);
+    setArchivosNuevos([]);
+  };
+
+  const cambiar = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
+
+  const agregarArchivos = (e) => {
+    const lista = Array.from(e.target.files || []);
+    if (!lista.length) return;
+    const validos = lista.filter((f) => {
+      const t = String(f.type || '');
+      if (t.startsWith('image/') || t.startsWith('video/')) return true;
+      avisar('error', `"${f.name}" no es una imagen ni un video.`);
+      return false;
+    });
+    setArchivosNuevos((prev) => [...prev, ...validos]);
+    e.target.value = '';
+  };
+
+  const quitarArchivoNuevo = (i) => {
+    setArchivosNuevos((prev) => prev.filter((_, idx) => idx !== i));
+  };
+
+  const quitarMediaExistente = (id) => {
+    setMediaExistente((prev) => prev.filter((m) => String(m.id) !== String(id)));
+  };
+
+  const guardar = async (e) => {
+    e.preventDefault();
+    if (!form.nombre.trim()) {
+      avisar('error', 'Escribe el nombre del producto.');
+      return;
+    }
+    if (!editId && archivosNuevos.length === 0) {
+      avisar('error', 'Sube al menos una imagen o video.');
+      return;
+    }
+    if (editId && mediaExistente.length === 0 && archivosNuevos.length === 0) {
+      avisar('error', 'El producto debe tener al menos una imagen o video.');
+      return;
+    }
+    try {
+      setGuardando(true);
+      const fd = new FormData();
+      fd.append('nombre', form.nombre.trim());
+      fd.append('descripcion', form.descripcion.trim());
+      if (editId) {
+        fd.append('mantener', JSON.stringify(mediaExistente.map((m) => m.id)));
+      }
+      archivosNuevos.forEach((f) => fd.append('media', f));
+
+      if (editId) {
+        await api.putForm('/api/catalogo/' + editId, fd);
+        avisar('exito', 'Producto actualizado correctamente.');
+      } else {
+        await api.postForm('/api/catalogo', fd);
+        avisar('exito', 'Producto agregado al catálogo.');
+      }
+      setModalAbierto(false);
+      setForm(formVacio);
+      setEditId(null);
+      setMediaExistente([]);
+      setArchivosNuevos([]);
+      await cargar();
+    } catch (err) {
+      avisar('error', err.message);
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const eliminar = async (p) => {
+    if (!window.confirm(`¿Eliminar el producto "${p.nombre}" del catálogo?`)) return;
+    try {
+      await api.del('/api/catalogo/' + p.id);
+      avisar('exito', 'Producto eliminado.');
+      await cargar();
+    } catch (err) {
+      avisar('error', err.message);
+    }
+  };
+
+  const moverCarrusel = (productoId, total, delta) => {
+    if (total <= 1) return;
+    setCarruseles((prev) => {
+      const actual = prev[productoId] || 0;
+      return { ...prev, [productoId]: (actual + delta + total) % total };
+    });
+  };
+
+  const irCarrusel = (productoId, indice) => {
+    setCarruseles((prev) => ({ ...prev, [productoId]: indice }));
+  };
+
+  const totalArchivos = useMemo(
+    () => mediaExistente.length + archivosNuevos.length,
+    [mediaExistente, archivosNuevos]
+  );
+
+  return (
+    <>
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h2 style={{ marginBottom: 4 }}>🛍️ Productos</h2>
+            <p className="hint" style={{ margin: 0 }}>
+              Muestra tus productos con fotos y videos. Si un producto tiene varias imágenes o videos, se muestran como carrusel.
+            </p>
+          </div>
+          {esAdmin && (
+            <button type="button" className="btn-primary" onClick={abrirNuevo} style={{ whiteSpace: 'nowrap' }}>
+              ＋ Nuevo Producto
+            </button>
+          )}
+        </div>
+      </div>
+
+      {cargando ? (
+        <div className="card"><p className="empty">Cargando productos...</p></div>
+      ) : productos.length === 0 ? (
+        <div className="card">
+          <p className="empty">
+            Aún no hay productos en el catálogo.
+            {esAdmin ? ' Usa “Nuevo Producto” para agregar el primero.' : ''}
+          </p>
+        </div>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+            gap: 18,
+            marginBottom: 24
+          }}
+        >
+          {productos.map((p) => {
+            const media = Array.isArray(p.media) ? p.media : [];
+            const total = media.length;
+            const idx = total > 0 ? Math.min(carruseles[p.id] || 0, total - 1) : 0;
+            const actual = media[idx];
+            const medida = actual ? medidas[actual.id] : null;
+            const esRetrato = !!(medida && medida.h > medida.w);
+            // Proporción del cuadro: si la foto es vertical, se gira y el cuadro se ajusta
+            // para que la imagen entre completa, horizontal y sin espacios.
+            const proporcion = medida
+              ? (esRetrato ? `${medida.h} / ${medida.w}` : `${medida.w} / ${medida.h}`)
+              : '16 / 9';
+
+            return (
+              <div
+                key={p.id}
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  boxShadow: '0 2px 8px rgba(15,23,42,0.06)',
+                  display: 'flex',
+                  flexDirection: 'column'
+                }}
+              >
+                <div style={{ position: 'relative', background: '#0f172a', width: '100%', aspectRatio: proporcion, overflow: 'hidden' }}>
+                  {actual ? (
+                    actual.tipo === 'video' ? (
+                      <video
+                        key={actual.id}
+                        src={actual.url}
+                        controls
+                        playsInline
+                        autoPlay
+                        muted
+                        onEnded={() => moverCarrusel(p.id, total, 1)}
+                        style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+                      />
+                    ) : (
+                      <img
+                        key={actual.id}
+                        src={actual.url}
+                        alt={p.nombre}
+                        onLoad={(e) => registrarMedida(actual.id, e.currentTarget)}
+                        style={esRetrato && medida ? {
+                          position: 'absolute',
+                          top: '50%',
+                          left: '50%',
+                          width: `${(medida.w / medida.h) * 100}%`,
+                          height: `${(medida.h / medida.w) * 100}%`,
+                          transform: 'translate(-50%, -50%) rotate(90deg)',
+                          objectFit: 'contain',
+                          display: 'block'
+                        } : {
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'contain',
+                          display: 'block'
+                        }}
+                        loading="lazy"
+                      />
+                    )
+                  ) : (
+                    <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 14 }}>
+                      Sin imágenes
+                    </div>
+                  )}
+
+                  {total > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => moverCarrusel(p.id, total, -1)}
+                        aria-label="Anterior"
+                        style={{
+                          position: 'absolute', top: '50%', left: 8, transform: 'translateY(-50%)',
+                          width: 34, height: 34, borderRadius: '50%', border: 'none',
+                          background: 'rgba(15,23,42,0.6)', color: '#fff', fontSize: 20,
+                          cursor: 'pointer', lineHeight: 1
+                        }}
+                      >
+                        ‹
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moverCarrusel(p.id, total, 1)}
+                        aria-label="Siguiente"
+                        style={{
+                          position: 'absolute', top: '50%', right: 8, transform: 'translateY(-50%)',
+                          width: 34, height: 34, borderRadius: '50%', border: 'none',
+                          background: 'rgba(15,23,42,0.6)', color: '#fff', fontSize: 20,
+                          cursor: 'pointer', lineHeight: 1
+                        }}
+                      >
+                        ›
+                      </button>
+                      <div style={{
+                        position: 'absolute', bottom: 8, right: 10,
+                        background: 'rgba(15,23,42,0.7)', color: '#fff',
+                        fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 10
+                      }}>
+                        {idx + 1}/{total}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {total > 1 && (
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: 5, padding: '8px 8px 0', flexWrap: 'wrap' }}>
+                    {media.map((mt, i) => (
+                      <button
+                        key={mt.id || i}
+                        type="button"
+                        onClick={() => irCarrusel(p.id, i)}
+                        aria-label={`Ver ${i + 1}`}
+                        style={{
+                          width: 9, height: 9, borderRadius: '50%', padding: 0, border: 'none', cursor: 'pointer',
+                          background: i === idx ? '#2563eb' : '#cbd5e1'
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ padding: '12px 14px 14px', display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+                  <h3 style={{ margin: 0, fontSize: 16, color: '#0f172a' }}>{p.nombre || 'Producto'}</h3>
+                  {p.descripcion ? (
+                    <p style={{ margin: 0, fontSize: 13, color: '#475569', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
+                      {p.descripcion}
+                    </p>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: 13, color: '#94a3b8' }}>Sin descripción.</p>
+                  )}
+
+                  {esAdmin && (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 10 }}>
+                      <button type="button" className="btn-edit" onClick={() => abrirEditar(p)}>Editar</button>
+                      <button type="button" className="btn-del" onClick={() => eliminar(p)}>Eliminar</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {modalAbierto && (
+        <div className="modal-fondo" onClick={cerrarModal}>
+          <div className="modal-entrega" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 620 }}>
+            <div className="modal-entrega-cabecera">
+              <div>
+                <h2>{editId ? '✏️ Editar Producto' : '＋ Nuevo Producto'}</h2>
+                <p className="sub">Agrega el nombre, una descripción y las fotos o videos del producto.</p>
+              </div>
+              <button type="button" className="modal-entrega-cerrar" onClick={cerrarModal} title="Cerrar ventana">✕</button>
+            </div>
+
+            <div className="modal-entrega-cuerpo">
+              <form onSubmit={guardar}>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontWeight: 700, fontSize: 13, color: '#0f172a', marginBottom: 4, display: 'block' }}>
+                    Nombre del producto *
+                  </label>
+                  <input
+                    name="nombre"
+                    value={form.nombre}
+                    onChange={cambiar}
+                    placeholder="Ej: Vestido floral"
+                    required
+                    autoFocus
+                  />
+                </div>
+
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontWeight: 700, fontSize: 13, color: '#0f172a', marginBottom: 4, display: 'block' }}>
+                    Descripción
+                  </label>
+                  <textarea
+                    name="descripcion"
+                    value={form.descripcion}
+                    onChange={cambiar}
+                    rows={3}
+                    placeholder="Describe el producto, tallas, colores, precio, etc."
+                    style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit' }}
+                  />
+                </div>
+
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontWeight: 700, fontSize: 13, color: '#0f172a', marginBottom: 4, display: 'block' }}>
+                    Fotos o videos *
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    multiple
+                    onChange={agregarArchivos}
+                    style={{ fontSize: 13 }}
+                  />
+                  <small className="hint" style={{ display: 'block', marginTop: 4 }}>
+                    Puedes seleccionar varias imágenes y videos. Si agregas más de uno, se mostrarán como carrusel.
+                  </small>
+                </div>
+
+                {totalArchivos > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#475569', marginBottom: 6 }}>
+                      Archivos ({totalArchivos})
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {mediaExistente.map((m) => (
+                        <div key={m.id} style={{ position: 'relative', width: 84, height: 84, borderRadius: 8, overflow: 'hidden', border: '1px solid #cbd5e1', background: '#0f172a' }}>
+                          {m.tipo === 'video' ? (
+                            <video src={m.url} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          ) : (
+                            <img src={m.url} alt={m.nombre || ''} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => quitarMediaExistente(m.id)}
+                            title="Quitar"
+                            style={{
+                              position: 'absolute', top: 2, right: 2, width: 20, height: 20, borderRadius: '50%',
+                              border: 'none', background: 'rgba(220,38,38,0.92)', color: '#fff', cursor: 'pointer',
+                              fontSize: 12, lineHeight: 1, padding: 0
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                      {archivosNuevos.map((f, i) => (
+                        <div key={`nuevo-${i}`} style={{ position: 'relative', width: 84, height: 84, borderRadius: 8, overflow: 'hidden', border: '2px dashed #93c5fd', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 4 }}>
+                          <span style={{ fontSize: 10, color: '#1e40af', textAlign: 'center', wordBreak: 'break-word' }}>
+                            {nombreDesdeArchivo(f)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => quitarArchivoNuevo(i)}
+                            title="Quitar"
+                            style={{
+                              position: 'absolute', top: 2, right: 2, width: 20, height: 20, borderRadius: '50%',
+                              border: 'none', background: 'rgba(220,38,38,0.92)', color: '#fff', cursor: 'pointer',
+                              fontSize: 12, lineHeight: 1, padding: 0
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn-secundario" onClick={cerrarModal} disabled={guardando}>
+                    ✕ Cancelar
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={guardando} style={{ minWidth: 150 }}>
+                    {guardando ? 'Guardando...' : '💾 Guardar Producto'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

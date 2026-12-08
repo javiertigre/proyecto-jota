@@ -13,6 +13,7 @@ import Ventas from './components/Ventas.jsx';
 import ReporteVentas from './components/ReporteVentas.jsx';
 import Analisis from './components/Analisis.jsx';
 import Dinamicas from './components/Dinamicas.jsx';
+import Productos from './components/Productos.jsx';
 import Destinos from './components/Destinos.jsx';
 import Cuadre from './components/Cuadre.jsx';
 import SplashBienvenida from './components/SplashBienvenida.jsx';
@@ -178,6 +179,7 @@ export default function App() {
           {puede('entregas') && <button className={'tab-btn' + (tab === 'entregas' ? ' active' : '')} onClick={() => irTab('entregas')}>🚚 Entregas</button>}
           {esAdmin && <button className={'tab-btn' + (tab === 'reportes' ? ' active' : '')} onClick={() => irTab('reportes')}>📊 Reportes</button>}
           {esAdmin && <button className={'tab-btn' + (tab === 'analisis' ? ' active' : '')} onClick={() => irTab('analisis')}>📈 Análisis</button>}
+          <button className={'tab-btn' + (tab === 'productos' ? ' active' : '')} onClick={() => irTab('productos')}>🛍️ Productos</button>
         </div>
         <div className="userbox">
           <div><strong>{nombre}</strong></div>
@@ -272,6 +274,10 @@ export default function App() {
         <Analisis fardos={fardos} avisar={avisar} />
       )}
 
+      {tab === 'productos' && (
+        <Productos esAdmin={esAdmin} avisar={avisar} />
+      )}
+
       {/* Navegación inferior para celular */}
       <nav className="bottom-nav" onClick={(e) => e.stopPropagation()}>
         <div className="bottom-nav-inner">
@@ -305,6 +311,9 @@ export default function App() {
               <span className="ico">📈</span>Análisis
             </button>
           )}
+          <button className={tab === 'productos' ? 'active' : ''} onClick={() => irTab('productos')}>
+            <span className="ico">🛍️</span>Productos
+          </button>
         </div>
       </nav>
     </div>

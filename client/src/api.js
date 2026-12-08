@@ -215,6 +215,57 @@ async function comprimirFoto(file) {
   }
 }
 
+// Comprimir foto del catálogo de productos: la reduce a pocos KB (WebP).
+// Ajusta el tamaño y la calidad hasta quedar por debajo del objetivo.
+async function comprimirImagenCatalogo(file) {
+  const OBJETIVO_BYTES = 180 * 1024; // ~180 KB
+  try {
+    const url = URL.createObjectURL(file);
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
+    });
+    URL.revokeObjectURL(url);
+
+    const calidades = [0.75, 0.65, 0.55, 0.45, 0.38];
+    const maximos = [1280, 1000, 800, 640];
+    let mejor = null;
+
+    for (const max of maximos) {
+      const escala = Math.min(1, max / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * escala));
+      const h = Math.max(1, Math.round(img.height * escala));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+
+      for (const calidad of calidades) {
+        // WebP comprime mucho mejor que JPEG; si el navegador no lo soporta, cae a JPEG.
+        let blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', calidad));
+        let ext = '.webp';
+        let tipo = 'image/webp';
+        if (!blob) {
+          blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', calidad));
+          ext = '.jpg';
+          tipo = 'image/jpeg';
+        }
+        if (!blob) continue;
+        if (!mejor || blob.size < mejor.blob.size) mejor = { blob, ext, tipo };
+        if (blob.size <= OBJETIVO_BYTES) {
+          return { blob, ext, tipo };
+        }
+      }
+    }
+    return mejor || { blob: file, ext: '', tipo: file.type || 'image/jpeg' };
+  } catch {
+    return { blob: file, ext: '', tipo: file.type || 'image/jpeg' };
+  }
+}
+
 // Supabase devuelve como máximo 1000 filas por petición: recorre por páginas
 // hasta traer todo (evita que un fardo con muchos productos quede incompleto).
 async function traerTodas(construirConsulta) {
@@ -2137,6 +2188,182 @@ async function route(method, rawPath, body) {
       };
     });
     return { items, total: redondear2(items.reduce((s, i) => s + i.monto, 0)), faltaTabla: false };
+  }
+
+  // ----- Catálogo de Productos (galería con fotos y videos) -----
+  // La información del catálogo se guarda como JSON en el bucket "fotos",
+  // junto a los archivos multimedia. No requiere crear tablas nuevas.
+  const CATALOGO_BUCKET = 'fotos';
+  const CATALOGO_RUTA = 'productos/catalogo.json';
+
+  async function leerCatalogoProductos() {
+    try {
+      const { data, error } = await supabase.storage.from(CATALOGO_BUCKET).download(CATALOGO_RUTA);
+      if (!error && data) {
+        const texto = await data.text();
+        const json = JSON.parse(texto || '[]');
+        if (Array.isArray(json)) return json;
+      }
+    } catch { /* continúa con el fetch público */ }
+    try {
+      const url = `${supabaseUrl}/storage/v1/object/public/${CATALOGO_BUCKET}/${CATALOGO_RUTA}?t=${Date.now()}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json)) return json;
+      }
+    } catch { /* catálogo aún no existe */ }
+    return [];
+  }
+
+  async function guardarCatalogoProductos(productos) {
+    const blob = new Blob([JSON.stringify(productos || [])], { type: 'application/json' });
+    const { error } = await supabase.storage.from(CATALOGO_BUCKET).upload(CATALOGO_RUTA, blob, {
+      upsert: true,
+      cacheControl: '0',
+      contentType: 'application/json'
+    });
+    if (error) throw new Error('No se pudo guardar el catálogo: ' + error.message);
+  }
+
+  function nombreArchivoSeguro(nombre) {
+    return String(nombre || 'archivo')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(-80) || 'archivo';
+  }
+
+  async function subirArchivoCatalogo(file) {
+    const tipo = String(file && file.type || '');
+    const esImagen = tipo.startsWith('image/');
+    const esVideo = tipo.startsWith('video/');
+    if (!esImagen && !esVideo) throw new Error('Solo se permiten imágenes o videos.');
+    const maxBytes = esVideo ? 60 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new Error('El archivo "' + (file.name || '') + '" supera el tamaño máximo permitido.');
+    }
+    const id = (globalThis.crypto && globalThis.crypto.randomUUID)
+      ? globalThis.crypto.randomUUID()
+      : (Date.now() + '-' + Math.random().toString(36).slice(2));
+    const limpio = nombreArchivoSeguro(file.name);
+    let contenido = file;
+    let ext = (limpio.match(/\.[a-z0-9]+$/i) || [''])[0] || '';
+    let contentType = tipo || 'application/octet-stream';
+    if (esImagen) {
+      const comp = await comprimirImagenCatalogo(file);
+      contenido = comp.blob;
+      ext = comp.ext || '.jpg';
+      contentType = comp.tipo || 'image/jpeg';
+    }
+    const ruta = 'productos/' + id + ext;
+    const { error } = await supabase.storage.from(CATALOGO_BUCKET).upload(ruta, contenido, {
+      contentType,
+      upsert: false
+    });
+    if (error) throw new Error('No se pudo subir "' + (file.name || 'archivo') + '": ' + error.message);
+    return {
+      id,
+      tipo: esVideo ? 'video' : 'imagen',
+      ruta,
+      url: supabase.storage.from(CATALOGO_BUCKET).getPublicUrl(ruta).data.publicUrl,
+      nombre: file.name || ''
+    };
+  }
+
+  if (method === 'GET' && path === '/api/catalogo') {
+    const productos = await leerCatalogoProductos();
+    return { productos };
+  }
+
+  if (method === 'POST' && path === '/api/catalogo') {
+    if (!body || typeof body.get !== 'function') throw new Error('Formato de envío inválido.');
+    const nombre = String(body.get('nombre') || '').trim();
+    const descripcion = String(body.get('descripcion') || '').trim();
+    if (!nombre) throw new Error('El nombre del producto es obligatorio.');
+    const archivos = (body.getAll('media') || []).filter((f) => f && f.size > 0);
+    if (!archivos.length) throw new Error('Sube al menos una imagen o video del producto.');
+    const media = [];
+    for (const archivo of archivos) {
+      media.push(await subirArchivoCatalogo(archivo));
+    }
+    const productos = await leerCatalogoProductos();
+    const nuevo = {
+      id: (globalThis.crypto && globalThis.crypto.randomUUID)
+        ? globalThis.crypto.randomUUID()
+        : (Date.now() + '-' + Math.random().toString(36).slice(2)),
+      nombre,
+      descripcion,
+      media,
+      created_at: new Date().toISOString()
+    };
+    productos.unshift(nuevo);
+    await guardarCatalogoProductos(productos);
+    return { ok: true, producto: nuevo };
+  }
+
+  if ((m = path.match(/^\/api\/catalogo\/([^/]+)$/)) && (method === 'PUT' || method === 'DELETE')) {
+    const productos = await leerCatalogoProductos();
+    const indice = productos.findIndex((p) => String(p.id) === String(m[1]));
+    if (indice === -1) throw new Error('Producto no encontrado.');
+
+    if (method === 'DELETE') {
+      const rutas = (productos[indice].media || []).map((x) => x.ruta).filter(Boolean);
+      if (rutas.length) {
+        try { await supabase.storage.from(CATALOGO_BUCKET).remove(rutas); } catch { /* sigue */ }
+      }
+      productos.splice(indice, 1);
+      await guardarCatalogoProductos(productos);
+      return { ok: true };
+    }
+
+    if (!body || typeof body.get !== 'function') throw new Error('Formato de envío inválido.');
+    const nombre = String(body.get('nombre') || '').trim();
+    const descripcion = String(body.get('descripcion') || '').trim();
+    if (!nombre) throw new Error('El nombre del producto es obligatorio.');
+
+    let mantener = [];
+    let mantenerIndicado = false;
+    try {
+      const raw = body.get('mantener');
+      if (raw !== null && raw !== undefined && raw !== '') {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          mantener = parsed.map(String);
+          mantenerIndicado = true;
+        }
+      }
+    } catch { /* si viene inválido, se conservan todos */ }
+
+    const actual = productos[indice];
+    const mediaActual = Array.isArray(actual.media) ? actual.media : [];
+    const conservados = mantenerIndicado
+      ? mediaActual.filter((x) => mantener.includes(String(x.id)))
+      : mediaActual;
+    const eliminados = mediaActual.filter((x) => !conservados.includes(x));
+    if (eliminados.length) {
+      const rutas = eliminados.map((x) => x.ruta).filter(Boolean);
+      if (rutas.length) {
+        try { await supabase.storage.from(CATALOGO_BUCKET).remove(rutas); } catch { /* sigue */ }
+      }
+    }
+
+    const archivos = (body.getAll('media') || []).filter((f) => f && f.size > 0);
+    const nuevos = [];
+    for (const archivo of archivos) {
+      nuevos.push(await subirArchivoCatalogo(archivo));
+    }
+
+    const actualizado = {
+      ...actual,
+      nombre,
+      descripcion,
+      media: [...conservados, ...nuevos],
+      updated_at: new Date().toISOString()
+    };
+    productos[indice] = actualizado;
+    await guardarCatalogoProductos(productos);
+    return { ok: true, producto: actualizado };
   }
 
   throw new Error('Ruta no soportada: ' + method + ' ' + path);
