@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import Paginacion from './Paginacion.jsx';
 import { dividirNombreCompleto } from '../nombreCliente.js';
@@ -58,6 +58,19 @@ export default function Ventas({ fardos, avisar }) {
   const [nuevoDestino, setNuevoDestino] = useState({ ciudad: '', departamento: '', detalle: '' });
   const [destinoPara, setDestinoPara] = useState('venta'); // 'venta' | 'cliente'
   const [guardandoDestino, setGuardandoDestino] = useState(false);
+
+  // Control de la búsqueda del celular: solo se consulta cuando el usuario
+  // termina de escribir el número, no en cada tecla.
+  const celularActualRef = useRef('');
+  const temporizadorCelularRef = useRef(null);
+
+  useEffect(() => {
+    celularActualRef.current = form.celular_cliente || '';
+  }, [form.celular_cliente]);
+
+  useEffect(() => () => {
+    if (temporizadorCelularRef.current) clearTimeout(temporizadorCelularRef.current);
+  }, []);
 
   useEffect(() => {
     api.get('/api/clientes').then((r) => setClientes(r.clientes)).catch(() => {});
@@ -124,20 +137,12 @@ export default function Ventas({ fardos, avisar }) {
 
   const cambiar = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
-  // Al poner el celular: si existe en nuestras bases, autocompletar. Si no, dejar vacío.
-  const cambiarCelular = async (valor) => {
-    const celLimpio = soloDigitos(valor);
-    setForm((f) => ({ ...f, celular_cliente: valor }));
-    if (!celLimpio) {
-      setForm((f) => ({ ...f, celular_cliente: valor, nombre_cliente: '', ciudad: '', ubicacion_id: '' }));
-      setClienteHint('');
-      setCelularNoRegistrado(false);
-      return;
-    }
-    setCelularNoRegistrado(false);
-    setClienteHint('Buscando...');
+  // Busca el celular en las ventas anteriores y en el registro de clientes.
+  // Se descarta la respuesta si el usuario siguió escribiendo otro número.
+  const buscarDatosCelular = async (valor, celLimpio) => {
     try {
-      const r = await api.get('/api/ventas/por-celular?celular=' + encodeURIComponent(valor.trim()));
+      const r = await api.get('/api/ventas/por-celular?celular=' + encodeURIComponent(String(valor).trim()));
+      if (soloDigitos(celularActualRef.current) !== celLimpio) return;
       if (r.venta) {
         setForm((f) => ({
           ...f,
@@ -153,6 +158,7 @@ export default function Ventas({ fardos, avisar }) {
     } catch {
       // sigue con el registro de clientes
     }
+    if (soloDigitos(celularActualRef.current) !== celLimpio) return;
     const c = clientes.find((x) => soloDigitos(x.celular) === celLimpio);
     if (c) {
       setForm((f) => ({
@@ -169,6 +175,33 @@ export default function Ventas({ fardos, avisar }) {
       setClienteHint('Celular no registrado. Puedes registrar al cliente para continuar.');
       setCelularNoRegistrado(true);
     }
+  };
+
+  // Al escribir el celular solo se actualiza el campo. La búsqueda se hace
+  // cuando el número está completo (8 dígitos) y el usuario deja de escribir.
+  const cambiarCelular = (valor) => {
+    celularActualRef.current = valor;
+    setForm((f) => ({ ...f, celular_cliente: valor }));
+    setCelularNoRegistrado(false);
+    if (temporizadorCelularRef.current) {
+      clearTimeout(temporizadorCelularRef.current);
+      temporizadorCelularRef.current = null;
+    }
+    const celLimpio = soloDigitos(valor);
+    if (!celLimpio) {
+      setForm((f) => ({ ...f, celular_cliente: valor, nombre_cliente: '', ciudad: '', ubicacion_id: '' }));
+      setClienteHint('');
+      return;
+    }
+    if (celLimpio.length < 8) {
+      setClienteHint('');
+      return;
+    }
+    setClienteHint('Buscando...');
+    temporizadorCelularRef.current = setTimeout(() => {
+      temporizadorCelularRef.current = null;
+      buscarDatosCelular(valor, celLimpio);
+    }, 600);
   };
 
   // Abre el modal para registrar al cliente cuyo celular no está en la base de clientes.
@@ -189,6 +222,10 @@ export default function Ventas({ fardos, avisar }) {
 
   // Al salir del campo celular: confirma si está registrado para mostrar (o no) el botón "Registrar cliente".
   const alSalirCelular = async () => {
+    if (temporizadorCelularRef.current) {
+      clearTimeout(temporizadorCelularRef.current);
+      temporizadorCelularRef.current = null;
+    }
     const celLimpio = soloDigitos(form.celular_cliente);
     if (celLimpio.length < 6) return;
     // Al editar una venta existente, no molestar si el celular no cambió.
@@ -203,6 +240,7 @@ export default function Ventas({ fardos, avisar }) {
     }
     try {
       const r = await api.get('/api/ventas/por-celular?celular=' + encodeURIComponent(String(form.celular_cliente).trim()));
+      if (soloDigitos(celularActualRef.current) !== celLimpio) return;
       if (r.venta) {
         setCelularNoRegistrado(false);
         return;
@@ -667,8 +705,8 @@ export default function Ventas({ fardos, avisar }) {
             <div className="actions">
               <button className="btn-entregar" onClick={exportarExcel}>📥 Reporte Excel</button>
               <button className="btn-edit" onClick={exportarPDF}>📄 Reporte PDF</button>
-              <button className="btn-lila" onClick={() => setVerImagenes((v) => !v)}>
-                {verImagenes ? '🙈 Ocultar imágenes' : '🖼️ Mostrar imágenes'}
+              <button className="btn-lila" onClick={() => setVerImagenes(true)}>
+                🖼️ Mostrar imágenes
               </button>
             </div>
           )}
@@ -717,30 +755,41 @@ export default function Ventas({ fardos, avisar }) {
       )}
 
       {fardoId && !faltaTabla && verImagenes && (
-        <div className="card">
-          <h2>🖼️ Imágenes del fardo: {fardoSel ? `${fardoSel.codigo_fardo} — ${fardoSel.nombre_fardo}` : ''}</h2>
-          <p className="hint">Desliza horizontalmente para ver más imágenes. Haz clic en una foto para ver el producto completo y decidir si deseas registrar o editar su venta.</p>
-          {visibles.length === 0 ? (
-            <p className="empty">Sin productos para mostrar.</p>
-          ) : (
-            <div className="galeria-productos">
-              {[...visibles].sort((a, b) => (a.correlativo ?? 0) - (b.correlativo ?? 0)).map((p) => (
-                <button
-                  type="button"
-                  key={p.id}
-                  className={'galeria-item' + (p.venta ? ' estado-' + p.venta.estado : '')}
-                  onClick={() => setVerProducto(p)}
-                  title={'Ver producto — ' + p.nombre_foto}
-                >
-                  {p.foto_url
-                    ? <img src={p.foto_url} alt={p.nombre_foto} loading="lazy" />
-                    : <span className="sin-foto">📷</span>}
-                  <span className="codigo">{p.nombre_foto}</span>
-                  <span className="estado">{p.venta ? ESTADOS[p.venta.estado] : 'Sin Vender'}</span>
-                </button>
-              ))}
+        <div className="modal-fondo" onClick={() => setVerImagenes(false)}>
+          <div
+            className="modal-producto modal-galeria"
+            style={{ maxWidth: 1180 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-cabecera">
+              <h3>🖼️ Imágenes del fardo: {fardoSel ? `${fardoSel.codigo_fardo} — ${fardoSel.nombre_fardo}` : ''}</h3>
+              <button type="button" className="modal-cerrar" onClick={() => setVerImagenes(false)}>✕ Cerrar</button>
             </div>
-          )}
+            <div className="modal-galeria-cuerpo">
+              <p className="hint">{visibles.length} producto(s). Haz clic en una foto para ver el producto completo y decidir si deseas registrar o editar su venta.</p>
+              {visibles.length === 0 ? (
+                <p className="empty">Sin productos para mostrar.</p>
+              ) : (
+                <div className="galeria-productos galeria-modal">
+                  {[...visibles].sort((a, b) => (a.correlativo ?? 0) - (b.correlativo ?? 0)).map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      className={'galeria-item' + (p.venta ? ' estado-' + p.venta.estado : '')}
+                      onClick={() => setVerProducto(p)}
+                      title={'Ver producto — ' + p.nombre_foto}
+                    >
+                      {p.foto_url
+                        ? <img src={p.foto_url} alt={p.nombre_foto} loading="lazy" />
+                        : <span className="sin-foto">📷</span>}
+                      <span className="codigo">{p.nombre_foto}</span>
+                      <span className="estado">{p.venta ? ESTADOS[p.venta.estado] : 'Sin Vender'}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

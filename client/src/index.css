@@ -648,6 +648,18 @@ tr.estado-D, tr.estado-D td { background: #fecaca; }
 .galeria-item.estado-D { border-color: #fca5a5; background: #fef2f2; }
 .galeria-item.estado-E { border-color: #fde047; background: #fefce8; }
 
+/* Galería dentro del modal "Mostrar imágenes" */
+.modal-galeria-cuerpo { padding: 16px 18px 18px; }
+.galeria-modal {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px; overflow: visible; padding: 0; margin-top: 4px;
+}
+.galeria-modal .galeria-item { flex: none; max-width: none; }
+@media (max-width: 640px) {
+  .modal-galeria-cuerpo { padding: 12px; }
+  .galeria-modal { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 9px; }
+}
+
 /* ===== Ficha / modal del producto ===== */
 .modal-fondo {
   position: fixed; inset: 0; z-index: 100; padding: 16px;

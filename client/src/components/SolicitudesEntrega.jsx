@@ -246,7 +246,21 @@ export default function SolicitudesEntrega({ avisar }) {
     return l ? textoLugar(l) : '';
   };
 
+  const esPaqueteria = (r) => {
+    const l = lugarRecogidaDe(r);
+    return normalizar([l?.lugar, l?.ciudad, l?.detalle].filter(Boolean).join(' '))
+      .includes('paqueteria');
+  };
+
+  const esZonaSur = (r) => {
+    if (!esPaqueteria(r)) return false;
+    const l = lugarRecogidaDe(r);
+    return normalizar([l?.lugar, l?.ciudad, l?.detalle].filter(Boolean).join(' '))
+      .includes('zona sur');
+  };
+
   const ciudadReporte = (r) => {
+    if (esZonaSur(r)) return 'zonasur';
     const l = lugarRecogidaDe(r);
     const texto = normalizar([l?.lugar, l?.ciudad, l?.detalle].filter(Boolean).join(' '));
     if (texto.includes('el alto')) return 'elalto';
@@ -254,18 +268,12 @@ export default function SolicitudesEntrega({ avisar }) {
     return '';
   };
 
-  const esPaqueteria = (r) => {
-    const l = lugarRecogidaDe(r);
-    return normalizar([l?.lugar, l?.ciudad, l?.detalle].filter(Boolean).join(' '))
-      .includes('paqueteria');
-  };
-
   const colorReporte = (r) => {
     if (r.deuda || r.estado === 'D' || String(r.observacion || '').trim()) return 'naranja';
     if (!esPaqueteria(r)) return '';
     const ciudad = ciudadReporte(r);
     if (ciudad === 'elalto') return 'verde';
-    if (ciudad === 'lapaz') return 'azul';
+    if (ciudad === 'lapaz' || ciudad === 'zonasur') return 'azul';
     return '';
   };
 
@@ -655,12 +663,21 @@ export default function SolicitudesEntrega({ avisar }) {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
     const colores = { verde: '#bbf7d0', azul: '#bfdbfe', naranja: '#fed7aa' };
+    // La columna de Paquetería Zona Sur solo se muestra si hay entregas de ese punto.
+    const hayZonaSur = datosReporte.some((r) => esZonaSur(r));
     const filas = datosReporte.map((r, i) => {
       const color = colorReporte(r);
       const fondo = colores[color] || '';
       const esNaranja = color === 'naranja';
       const ciudad = ciudadReporte(r);
       const lugar = escH(textoRecogida(r) || '—');
+      // En Zona Sur solo mostramos el nombre del punto, sin la dirección (ej. Calle 8 de Calacoto).
+      const lugarZonaSur = escH(
+        (() => {
+          const l = lugarRecogidaDe(r);
+          return l?.lugar && normalizar(l.lugar).includes('zona sur') ? l.lugar : 'PAQUETERÍA ZONA SUR';
+        })()
+      );
       // La deuda u observación pinta toda la fila de naranja;
       // las demás filas pintan solo la celda de su ciudad.
       const estiloFila = esNaranja ? ` style="background:${colores.naranja}"` : '';
@@ -672,6 +689,7 @@ export default function SolicitudesEntrega({ avisar }) {
         <td class="col-cliente"${estiloFila}>${escH(nombreCortoReporte(r.cliente_nombre))}</td>
         <td class="col-lugar"${estiloFila}${estilo('elalto')}>${ciudad === 'elalto' ? lugar : ''}</td>
         <td class="col-lugar"${estiloFila}${estilo('lapaz')}>${ciudad === 'lapaz' ? lugar : ''}</td>
+        ${hayZonaSur ? `<td class="col-lugar"${estiloFila}${estilo('zonasur')}>${ciudad === 'zonasur' ? lugarZonaSur : ''}</td>` : ''}
       </tr>`;
     }).join('');
     const fecha = fechaEnTexto(fechaFiltro || hoyISO());
@@ -773,12 +791,13 @@ export default function SolicitudesEntrega({ avisar }) {
         <div class="dato"><span>Total entregas</span><strong>${datosReporte.length}</strong></div>
         <div class="dato"><span>El Alto</span><strong>${totalElAlto}</strong></div>
         <div class="dato"><span>La Paz</span><strong>${totalLaPaz}</strong></div>
+        ${hayZonaSur ? `<div class="dato"><span>Zona Sur</span><strong>${datosReporte.filter((r) => ciudadReporte(r) === 'zonasur').length}</strong></div>` : ''}
         <div class="dato"><span>Observaciones</span><strong>${totalObservaciones}</strong></div>
       </div>
       <table>
         <thead>
-          <tr><th rowspan="2" class="col-n">N°</th><th rowspan="2" class="col-cliente th-cliente">BELLIT@S</th><th colspan="2" class="grupo-lugar">LUGAR DE ENTREGA</th></tr>
-          <tr><th class="sub-lugar">EL ALTO<small>${subLugarElAlto}</small></th><th class="sub-lugar">LA PAZ</th></tr>
+          <tr><th rowspan="2" class="col-n">N°</th><th rowspan="2" class="col-cliente th-cliente">BELLIT@S</th><th colspan="${hayZonaSur ? 3 : 2}" class="grupo-lugar">LUGAR DE ENTREGA</th></tr>
+          <tr><th class="sub-lugar">EL ALTO<small>${subLugarElAlto}</small></th><th class="sub-lugar">LA PAZ</th>${hayZonaSur ? '<th class="sub-lugar">PAQUETERÍA<small>ZONA SUR</small></th>' : ''}</tr>
         </thead>
         <tbody>${filas}</tbody>
       </table>
@@ -786,6 +805,7 @@ export default function SolicitudesEntrega({ avisar }) {
         <div class="leyenda">
           <span><i style="background:#bbf7d0"></i>Paquetería El Alto</span>
           <span><i style="background:#bfdbfe"></i>Paquetería La Paz</span>
+          ${hayZonaSur ? '<span><i style="background:#bfdbfe"></i>Paquetería Zona Sur</span>' : ''}
           <span><i style="background:#fed7aa"></i>Deuda u observación</span>
         </div>
         <div class="generado">Documento generado automáticamente<br>Capricornio Detalles · JC</div>
