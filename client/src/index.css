@@ -698,6 +698,13 @@ tr.estado-D, tr.estado-D td { background: #fecaca; }
 .modal-acciones { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 18px 18px; }
 .modal-acciones .btn-primary { width: auto; font-size: 15px; }
 
+/* Modal para registrar / editar venta */
+.modal-venta-cuerpo { padding: 16px 18px 18px; }
+.modal-venta-cuerpo .hint:first-child { margin-top: 0; }
+@media (max-width: 640px) {
+  .modal-venta-cuerpo { padding: 12px; }
+}
+
 @media (max-width: 640px) {
   .modal-cuerpo { grid-template-columns: 1fr; }
   .modal-datos { grid-template-columns: 1fr 1fr; }

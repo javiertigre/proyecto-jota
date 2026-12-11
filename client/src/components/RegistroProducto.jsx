@@ -367,23 +367,38 @@ export default function RegistroProducto({ fardos, productos, fardoSel, setFardo
       </div>
 
       {editando && (
-        <div className="card">
-          <h2>✏️ Editar {editando.nombre_foto}</h2>
-          {editando.foto_url && <img className="foto-actual" src={editando.foto_url} alt={editando.nombre_foto} />}
-          <form className="grid1" onSubmit={actualizar}>
-            <div>
-              <label>💲 Precio</label>
-              <input type="number" min="0" step="0.01" value={precioEdit} onChange={(e) => setPrecioEdit(e.target.value)} required />
+        <div className="modal-fondo" onClick={() => setEditando(null)}>
+          <div className="modal-entrega" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-entrega-cabecera">
+              <div>
+                <h2>✏️ Editar {editando.nombre_foto}</h2>
+                <p className="sub">{editando.nombre_fardo}</p>
+              </div>
+              <button type="button" className="modal-entrega-cerrar" onClick={() => setEditando(null)}>✕</button>
             </div>
-            <div>
-              <label>📸 Cambiar foto (opcional)</label>
-              <input type="file" accept="image/*" capture="environment" onChange={(e) => setFotoEdit(e.target.files[0])} />
+            <div className="modal-entrega-cuerpo">
+              {editando.foto_url && (
+                <a href={editando.foto_url} target="_blank" rel="noreferrer" title="Ver imagen completa">
+                  <img className="foto-actual" src={editando.foto_url} alt={editando.nombre_foto} />
+                </a>
+              )}
+              <form className="grid1" onSubmit={actualizar}>
+                <div>
+                  <label>💲 Precio</label>
+                  <input type="number" min="0" step="0.01" value={precioEdit} onChange={(e) => setPrecioEdit(e.target.value)} required />
+                </div>
+                <div>
+                  <label>📸 Cambiar foto (opcional)</label>
+                  <input type="file" accept="image/*" capture="environment" onChange={(e) => setFotoEdit(e.target.files[0])} />
+                  {fotoEdit && <small className="hint">Nueva foto: {fotoEdit.name}</small>}
+                </div>
+                <div className="actions">
+                  <button className="btn-blue">Actualizar producto</button>
+                  <button type="button" onClick={() => setEditando(null)}>Cancelar</button>
+                </div>
+              </form>
             </div>
-            <div>
-              <button className="btn-blue">Actualizar producto</button>{' '}
-              <button type="button" onClick={() => setEditando(null)}>Cancelar</button>
-            </div>
-          </form>
+          </div>
         </div>
       )}
 

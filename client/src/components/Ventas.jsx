@@ -132,9 +132,7 @@ export default function Ventas({ fardos, avisar }) {
       estado: v.estado || 'P',
       ubicacion_id: v.ubicacion_id ? String(v.ubicacion_id) : ''
     });
-    setTimeout(() => document.getElementById('form-venta')?.scrollIntoView({ behavior: 'smooth' }), 50);
   };
-
   const cambiar = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
   // Busca el celular en las ventas anteriores y en el registro de clientes.
@@ -794,10 +792,20 @@ export default function Ventas({ fardos, avisar }) {
       )}
 
       {editando && (
-        <div className="card" id="form-venta">
-          <h2>💰 {editando.venta ? 'Editar' : 'Registrar'} venta — {editando.nombre_foto}</h2>
-          <p className="hint">Precio original del producto: <strong>{editando.precio}</strong></p>
-          <form className="grid2" onSubmit={guardar}>
+        <div className="modal-fondo" onClick={() => setEditando(null)}>
+          <div
+            className="modal-producto modal-venta"
+            id="form-venta"
+            style={{ maxWidth: 780 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-cabecera">
+              <h3>💰 {editando.venta ? 'Editar' : 'Registrar'} venta — {editando.nombre_foto}</h3>
+              <button type="button" className="modal-cerrar" onClick={() => setEditando(null)}>✕ Cerrar</button>
+            </div>
+            <div className="modal-venta-cuerpo">
+              <p className="hint">Precio original del producto: <strong>{editando.precio}</strong></p>
+              <form className="grid2" onSubmit={guardar}>
             <div>
               <label>Fecha de venta</label>
               <input type="date" name="fecha_venta" value={form.fecha_venta} onChange={cambiar} />
@@ -955,6 +963,8 @@ export default function Ventas({ fardos, avisar }) {
               )}
             </div>
           )}
+            </div>
+          </div>
         </div>
       )}
 
