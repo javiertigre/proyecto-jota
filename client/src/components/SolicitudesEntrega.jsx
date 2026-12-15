@@ -142,6 +142,15 @@ const COLOR_ALERTA = { fondo: '#fed7aa', borde: '#fdba74', solido: '#ea580c', te
 // El resto de puntos usa los índices libres para que no se repitan colores.
 const INDICES_PUNTOS_LIBRES = [3, 5, 6, 7, 8, 9, 10, 11];
 
+// Estados posibles de una entrega. "D" = Deuda (se pinta la fila de naranja).
+const ESTADO_TEXTO = {
+  P: '⏳ Pendiente',
+  D: '💳 Deuda',
+  E: '✅ Entregado'
+};
+const textoEstado = (estado) => ESTADO_TEXTO[estado] || ESTADO_TEXTO.P;
+const esDeuda = (r) => !!r && ((r.estado || 'P') === 'D' || !!r.deuda);
+
 const formVacio = (tipo = 'LP') => ({
   id: null,
   tipo,
@@ -269,7 +278,7 @@ export default function SolicitudesEntrega({ avisar }) {
   };
 
   const colorReporte = (r) => {
-    if (r.deuda || r.estado === 'D' || String(r.observacion || '').trim()) return 'naranja';
+    if (esDeuda(r) || String(r.observacion || '').trim()) return 'naranja';
     if (!esPaqueteria(r)) return '';
     const ciudad = ciudadReporte(r);
     if (ciudad === 'elalto') return 'verde';
@@ -298,7 +307,7 @@ export default function SolicitudesEntrega({ avisar }) {
   // Color de la fila del listado. Mantiene el naranja para deuda u observación;
   // el resto de filas usan el color propio de su punto de entrega.
   const colorFila = (r) => {
-    if (r.deuda || r.estado === 'D' || String(r.observacion || '').trim()) return COLOR_ALERTA;
+    if (esDeuda(r) || String(r.observacion || '').trim()) return COLOR_ALERTA;
     const l = lugarRecogidaDe(r);
     if (l) return colorDeLugar(l);
     if (r.tipo === 'INT' || r.destino) return COLOR_INTERIOR;
@@ -323,7 +332,8 @@ export default function SolicitudesEntrega({ avisar }) {
 
   const paginados = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
   const total = filtrados.length;
-  const pendientes = filtrados.filter((r) => r.estado !== 'E').length;
+  const pendientes = filtrados.filter((r) => (r.estado || 'P') === 'P').length;
+  const deudas = filtrados.filter((r) => r.estado === 'D').length;
   const entregadas = filtrados.filter((r) => r.estado === 'E').length;
 
   // Conteo de entregas por punto de entrega (según los filtros aplicados).
@@ -699,6 +709,7 @@ export default function SolicitudesEntrega({ avisar }) {
     const totalElAlto = datosReporte.filter((r) => ciudadReporte(r) === 'elalto').length;
     const totalLaPaz = datosReporte.filter((r) => ciudadReporte(r) === 'lapaz').length;
     const totalObservaciones = datosReporte.filter((r) => String(r.observacion || '').trim()).length;
+    const totalDeudas = datosReporte.filter((r) => esDeuda(r)).length;
     const logoUrl = window.location.origin + '/JC.jpeg';
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENTREGAS DEPARTAMENTO DE LA PAZ</title><style>
       @page{size:A4 portrait;margin:14mm 13mm}
@@ -792,6 +803,7 @@ export default function SolicitudesEntrega({ avisar }) {
         <div class="dato"><span>El Alto</span><strong>${totalElAlto}</strong></div>
         <div class="dato"><span>La Paz</span><strong>${totalLaPaz}</strong></div>
         ${hayZonaSur ? `<div class="dato"><span>Zona Sur</span><strong>${datosReporte.filter((r) => ciudadReporte(r) === 'zonasur').length}</strong></div>` : ''}
+        <div class="dato"><span>Deudas</span><strong>${totalDeudas}</strong></div>
         <div class="dato"><span>Observaciones</span><strong>${totalObservaciones}</strong></div>
       </div>
       <table>
@@ -897,14 +909,18 @@ export default function SolicitudesEntrega({ avisar }) {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-    const filas = datosReporte.map((r) => `<tr>
-      <td class="col-cliente">${escH(nombreCortoReporte(r.cliente_nombre))}</td>
-      <td class="col-destino"><strong>${escH(r.destino || '—')}</strong></td>
-    </tr>`).join('');
+    const filas = datosReporte.map((r) => {
+      const deudaFila = esDeuda(r) ? ' style="background:#fed7aa"' : '';
+      return `<tr${deudaFila}>
+      <td class="col-cliente"${deudaFila}>${escH(nombreCortoReporte(r.cliente_nombre))}</td>
+      <td class="col-destino"${deudaFila}><strong>${escH(r.destino || '—')}</strong></td>
+    </tr>`;
+    }).join('');
     const fecha = fechaEnTexto(fechaFiltro || hoyISO());
     const destinosUnicos = [...new Set(datosReporte.map((r) => r.destino).filter(Boolean))].length;
     const totalEntregadas = datosReporte.filter((r) => r.estado === 'E').length;
-    const totalPendientes = datosReporte.filter((r) => r.estado !== 'E').length;
+    const totalPendientes = datosReporte.filter((r) => (r.estado || 'P') === 'P').length;
+    const totalDeudas = datosReporte.filter((r) => esDeuda(r)).length;
     const logoUrl = window.location.origin + '/JC.jpeg';
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENTREGAS AL INTERIOR</title><style>
       @page{size:A4 portrait;margin:14mm 13mm}
@@ -984,6 +1000,7 @@ export default function SolicitudesEntrega({ avisar }) {
         <div class="dato"><span>Total entregas</span><strong>${datosReporte.length}</strong></div>
         <div class="dato"><span>Ciudades</span><strong>${destinosUnicos}</strong></div>
         <div class="dato"><span>Pendientes</span><strong>${totalPendientes}</strong></div>
+        <div class="dato"><span>Deudas</span><strong>${totalDeudas}</strong></div>
         <div class="dato"><span>Entregadas</span><strong>${totalEntregadas}</strong></div>
       </div>
       <table>
@@ -996,7 +1013,7 @@ export default function SolicitudesEntrega({ avisar }) {
         <tbody>${filas}</tbody>
       </table>
       <div class="pie">
-        <div style="font-size:10px;color:#6b7280 ">Capricornio Detalles · Envíos y entregas a nivel nacional</div>
+        <div style="font-size:10px;color:#6b7280 ">Capricornio Detalles · Envíos y entregas a nivel nacional<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="display:inline-block;width:16px;height:11px;border:1px solid #9ca3af;border-radius:2px;background:#fed7aa"></i>Deuda</span></div>
         <div class="generado">Documento generado automáticamente<br>Capricornio Detalles · JC</div>
       </div>
       </main>
@@ -1208,6 +1225,7 @@ export default function SolicitudesEntrega({ avisar }) {
                 <select value={filtroEstado} onChange={(e) => setFiltroEstado(e.target.value)}>
                   <option value="">Todos</option>
                   <option value="P">⏳ Pendientes</option>
+                  <option value="D">💳 Deudas</option>
                   <option value="E">✅ Entregadas</option>
                 </select>
               </div>
@@ -1216,6 +1234,7 @@ export default function SolicitudesEntrega({ avisar }) {
             <div className="resumen-analisis">
               <div className="resumen-item"><span>Total listado</span><strong>{total}</strong></div>
               <div className="resumen-item"><span>Pendientes</span><strong>{pendientes}</strong></div>
+              <div className="resumen-item"><span>Deudas</span><strong>{deudas}</strong></div>
               <div className="resumen-item"><span>Entregadas</span><strong>{entregadas}</strong></div>
             </div>
           </>
@@ -1350,6 +1369,7 @@ export default function SolicitudesEntrega({ avisar }) {
                     <label>Estado</label>
                     <select name="estado" value={form.estado} onChange={cambiar}>
                       <option value="P">⏳ Pendiente</option>
+                      <option value="D">💳 Deuda</option>
                       <option value="E">✅ Entregado</option>
                     </select>
                   </div>
@@ -1592,7 +1612,7 @@ export default function SolicitudesEntrega({ avisar }) {
                               INTERIOR
                             </span>
                           )}
-                          {r.deuda && (
+                          {esDeuda(r) && (
                             <span style={{ fontSize: 10, background: '#ffedd5', color: '#9a3412', padding: '1px 6px', borderRadius: 4, fontWeight: 700 }}>
                               DEUDA
                             </span>
@@ -1604,7 +1624,9 @@ export default function SolicitudesEntrega({ avisar }) {
                       <td data-label="Lugar del pedido">{r.lugar_texto}</td>
                       <td data-label="Destino">{r.destino ? <strong>{r.destino}</strong> : '—'}</td>
                       <td data-label="Estado">
-                        {r.estado === 'E' ? '✅ Entregado' : '⏳ Pendiente'}
+                        <span style={{ fontWeight: r.estado === 'D' ? 800 : 600, color: r.estado === 'D' ? '#9a3412' : undefined }}>
+                          {textoEstado(r.estado)}
+                        </span>
                       </td>
                       <td data-label="Observación">{r.observacion || '—'}</td>
                       <td data-label="Acciones" className="actions">

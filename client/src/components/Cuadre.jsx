@@ -12,7 +12,7 @@ const claveCelular = (v) => {
   return d.length > 8 ? d.slice(-8) : d;
 };
 const nombreCompleto = (c) =>
-  [c.nombre, c.apellido_paterno, c.apellido_materno].filter(Boolean).join(' ').trim();
+  [c.nombre, c.apellido_paterno, c.apellido_materno].filter((x) => x && x !== '—').join(' ').trim();
 
 const fechaBonita = (iso) => {
   const partes = String(iso || '').slice(0, 10).split('-');
@@ -245,10 +245,9 @@ export default function Cuadre({ avisar }) {
       .filter(Boolean)
       .join(' ');
     try {
+      const partes = dividirNombreCompleto(nombreComp);
       await api.post('/api/clientes', {
-        nombre: String(nuevoCliente.nombre || '').trim(),
-        apellido_paterno: String(nuevoCliente.apellido_paterno || '').trim(),
-        apellido_materno: String(nuevoCliente.apellido_materno || '').trim(),
+        ...partes,
         ciudad: String(nuevoCliente.ciudad || '').trim(),
         celular: String(nuevoCliente.celular || '').trim()
       });

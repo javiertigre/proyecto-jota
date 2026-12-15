@@ -145,7 +145,7 @@ function payloadRegistroEntrega(body) {
     lugar_entrega_id: lId,
     lugar_texto: lugar,
     fecha_entrega: fecha_entrega ? String(fecha_entrega).trim() : hoyLocalISO(),
-    estado: estado === 'E' ? 'E' : 'P',
+    estado: ['P', 'D', 'E'].includes(estado) ? estado : 'P',
     observacion: observacion ? String(observacion).trim() : null,
     tipo: tipoEntrega,
     destino: destinoTexto || null

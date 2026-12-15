@@ -197,7 +197,7 @@ ALTER TABLE public.solicitudes_entrega ADD CONSTRAINT solicitudes_entrega_produc
 ALTER TABLE public.valores_dinamica ADD CONSTRAINT valores_dinamica_nombre_key UNIQUE (nombre);
 ALTER TABLE public.ventas ADD CONSTRAINT ventas_producto_id_key UNIQUE (producto_id);
 ALTER TABLE public.pagos_venta ADD CONSTRAINT pagos_venta_monto_check CHECK ((monto > (0)::numeric));
-ALTER TABLE public.registro_entregas ADD CONSTRAINT registro_entregas_estado_check CHECK ((estado = ANY (ARRAY['P'::text, 'E'::text])));
+ALTER TABLE public.registro_entregas ADD CONSTRAINT registro_entregas_estado_check CHECK ((estado = ANY (ARRAY['P'::text, 'D'::text, 'E'::text])));
 ALTER TABLE public.solicitudes_entrega ADD CONSTRAINT solicitudes_entrega_tipo_check CHECK ((tipo = ANY (ARRAY['LA_PAZ'::text, 'PROVINCIA'::text])));
 ALTER TABLE public.destinos_bus ADD CONSTRAINT destinos_bus_empresa_id_fkey FOREIGN KEY (empresa_id) REFERENCES empresas_bus(id) ON DELETE CASCADE;
 ALTER TABLE public.pagos_venta ADD CONSTRAINT pagos_venta_venta_id_fkey FOREIGN KEY (venta_id) REFERENCES ventas(id) ON DELETE CASCADE;

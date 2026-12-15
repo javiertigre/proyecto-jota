@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { generarExcel } from '../excel.js';
 import Paginacion from './Paginacion.jsx';
@@ -28,6 +28,11 @@ const STORAGE_KEY_MENSAJE_TICKETS = 'dinamicas_mensaje_tickets_whatsapp';
 const MONTO_POR_TICKET = 40;
 
 const soloDigitos = (valor) => String(valor || '').replace(/[^0-9]/g, '');
+// Clave del celular: últimos 8 dígitos (ignora prefijos como 591 y formatos).
+const claveCelular = (valor) => {
+  const d = soloDigitos(valor);
+  return d.length > 8 ? d.slice(-8) : d;
+};
 
 const nombreDesdeCliente = (c) =>
   [c.nombre, c.apellido_paterno, c.apellido_materno]
@@ -254,13 +259,15 @@ export default function Dinamicas({ avisar }) {
   const clientesPorCelular = useMemo(() => {
     const mapa = new Map();
     clientes.forEach((c) => {
-      const clave = soloDigitos(c.celular);
+      const clave = claveCelular(c.celular);
       if (clave && !mapa.has(clave)) mapa.set(clave, c);
     });
     return mapa;
   }, [clientes]);
   const [clienteHint, setClienteHint] = useState('');
   const [clienteInfo, setClienteInfo] = useState(null);
+  // Celular actual para descartar respuestas de búsquedas anteriores.
+  const celularActualRef = useRef('');
   const [dinamicaSel, setDinamicaSel] = useState(() => {
     try {
       return localStorage.getItem('dinamica_activa') || '';
@@ -431,8 +438,12 @@ export default function Dinamicas({ avisar }) {
       }
 
       // 3. Si el cliente no existe en la tabla de clientes, agregarlo automáticamente
-      const existeEnClientes = clientes.some((c) => soloDigitos(c.celular) === celLimpio);
-      if (!existeEnClientes && celLimpio) {
+      const celClaveNuevo = claveCelular(nuevoCel);
+      let existeEnClientes = clientes.some((c) => claveCelular(c.celular) === celClaveNuevo);
+      if (!existeEnClientes && celClaveNuevo) {
+        existeEnClientes = !!(await buscarClienteEnNube(nuevoCel, false));
+      }
+      if (!existeEnClientes && celClaveNuevo) {
         try {
           const { nombre, apellido_paterno, apellido_materno } = dividirNombreCompleto(nuevoNom);
           await api.post('/api/clientes', {
@@ -571,64 +582,92 @@ export default function Dinamicas({ avisar }) {
 
   const cambiar = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
-  const cambiarCelular = (valor) => {
-    const celLimpio = soloDigitos(valor);
+  const mostrarClienteRegistrado = (valor, c) => {
+    const nombreCompleto = nombreDesdeCliente(c);
+    setClienteHint('✓ Cliente registrado: ' + nombreCompleto);
+    setClienteInfo({
+      existente: true,
+      nombre: nombreCompleto,
+      celular: c.celular,
+      ciudad: c.ciudad || ''
+    });
+    setForm((prev) => ({
+      ...prev,
+      celular_cliente: valor,
+      nombre_completo: nombreCompleto
+    }));
+  };
 
-    if (!celLimpio) {
+  // Consulta la base de datos para encontrar un cliente por celular.
+  // Sirve cuando se registró desde Cuadre u otro dispositivo (lista local desactualizada).
+  const buscarClienteEnNube = async (valor, verificarActual = true) => {
+    const clave = claveCelular(valor);
+    if (!clave) return null;
+    try {
+      const r = await api.get('/api/clientes');
+      if (verificarActual && claveCelular(celularActualRef.current) !== clave) return null;
+      const lista = r.clientes || [];
+      setClientes(lista);
+      return lista.find((x) => claveCelular(x.celular) === clave) || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const cambiarCelular = (valor) => {
+    celularActualRef.current = valor;
+    const celClave = claveCelular(valor);
+
+    if (!celClave) {
       setClienteHint('');
       setClienteInfo(null);
       setForm((prev) => ({ ...prev, celular_cliente: valor, nombre_completo: '' }));
       return;
     }
 
-    // 1. Buscar en Clientes registrados (comparando solo dígitos)
-    const c = clientesPorCelular.get(celLimpio);
+    // 1. Buscar en Clientes registrados (comparando los últimos 8 dígitos)
+    const c = clientesPorCelular.get(celClave);
     if (c) {
-      const nombreCompleto = nombreDesdeCliente(c);
-      setClienteHint('✓ Cliente registrado: ' + nombreCompleto);
-      setClienteInfo({
-        existente: true,
-        nombre: nombreCompleto,
-        celular: c.celular,
-        ciudad: c.ciudad || ''
-      });
-      setForm((prev) => ({
-        ...prev,
-        celular_cliente: valor,
-        nombre_completo: nombreCompleto
-      }));
+      mostrarClienteRegistrado(valor, c);
       return;
     }
 
-    // 2. Si no está en Clientes, no autocompletar con datos de otras búsquedas:
-    //    se dejan las casillas vacías para que se escriba el nuevo registro.
-    setClienteHint('Celular no registrado. Escribe el nombre completo del nuevo cliente.');
+    // 2. Si no está en la lista cargada, consultar la base de datos.
+    setClienteHint(soloDigitos(valor).length >= 8 ? 'Buscando cliente...' : '');
     setClienteInfo(null);
     setForm((prev) => ({ ...prev, celular_cliente: valor, nombre_completo: '' }));
+
+    if (soloDigitos(valor).length >= 8) {
+      buscarClienteEnNube(valor).then((encontrado) => {
+        if (claveCelular(celularActualRef.current) !== celClave) return;
+        if (encontrado) {
+          mostrarClienteRegistrado(valor, encontrado);
+        } else {
+          setClienteHint('Celular no registrado. Escribe el nombre completo del nuevo cliente.');
+          setClienteInfo(null);
+        }
+      });
+    } else {
+      setClienteHint('Celular no registrado. Escribe el nombre completo del nuevo cliente.');
+    }
   };
 
   const alSalirCelular = async () => {
-    const celLimpio = soloDigitos(form.celular_cliente);
-    if (celLimpio.length < 6) return;
-    // Refresca la lista de clientes por si otra persona lo registró recientemente
-    try {
-      const r = await api.get('/api/clientes');
-      const listaNube = r.clientes || [];
-      setClientes(listaNube);
-      const c = listaNube.find((x) => soloDigitos(x.celular) === celLimpio);
-      if (c) {
-        const nombreCompleto = nombreDesdeCliente(c);
-        setClienteHint('✓ Cliente registrado: ' + nombreCompleto);
-        setClienteInfo({
-          existente: true,
-          nombre: nombreCompleto,
-          celular: c.celular,
-          ciudad: c.ciudad || ''
-        });
-        setForm((prev) => ({ ...prev, nombre_completo: nombreCompleto }));
-      }
-    } catch {
-      // Si falla la consulta se mantiene lo que ya se buscó en memoria
+    const celClave = claveCelular(form.celular_cliente);
+    if (!celClave || soloDigitos(form.celular_cliente).length < 6) return;
+    // 1. Lista local
+    const local = clientesPorCelular.get(celClave);
+    if (local) {
+      mostrarClienteRegistrado(form.celular_cliente, local);
+      return;
+    }
+    // 2. Refresca desde la base de datos por si lo registraron recientemente
+    const encontrado = await buscarClienteEnNube(form.celular_cliente);
+    if (encontrado) {
+      mostrarClienteRegistrado(form.celular_cliente, encontrado);
+    } else if (claveCelular(celularActualRef.current) === celClave) {
+      setClienteHint('Celular no registrado. Escribe el nombre completo del nuevo cliente.');
+      setClienteInfo(null);
     }
   };
 
@@ -769,8 +808,14 @@ export default function Dinamicas({ avisar }) {
     }
 
     try {
-      // Si el cliente no existe en Clientes, guardarlo automáticamente
-      const existeEnClientes = clientes.some((c) => soloDigitos(c.celular) === soloDigitos(cel));
+      // Si el cliente no existe en Clientes, guardarlo automáticamente.
+      // Primero se consulta la base de datos por si se registró en Cuadre u otro dispositivo.
+      const celClaveGuardar = claveCelular(cel);
+      let existeEnClientes = clientes.some((c) => claveCelular(c.celular) === celClaveGuardar);
+      if (!existeEnClientes) {
+        const encontrado = await buscarClienteEnNube(cel, false);
+        existeEnClientes = !!encontrado;
+      }
       let nuevoClienteRegistrado = false;
       if (!existeEnClientes) {
         try {
@@ -949,7 +994,11 @@ export default function Dinamicas({ avisar }) {
     ? listaDinamica.filter((x) => {
       const celClean = normalizarTelefono(x.celular_cliente);
       const qClean = normalizarTelefono(busquedaCelular);
-      if (qClean) return celClean.includes(qClean);
+      if (qClean) {
+        // Con 8 o más dígitos compara el número base (ignora prefijo 591 y formato).
+        if (qClean.length >= 8) return claveCelular(celClean) === claveCelular(qClean);
+        return celClean.includes(qClean);
+      }
       return String(x.celular_cliente || '').toLowerCase().includes(busquedaCelular.toLowerCase().trim());
     })
     : [];
@@ -972,7 +1021,7 @@ export default function Dinamicas({ avisar }) {
 
       const celular = String(x.celular_cliente || '').trim();
       const nombre = String(x.nombre_completo || '').trim();
-      const tel = normalizarTelefono(celular);
+      const tel = claveCelular(celular);
       const clave = tel || (nombre.toLowerCase() + '|' + celular.toLowerCase());
 
       if (!mapa[clave]) {
@@ -1113,7 +1162,8 @@ export default function Dinamicas({ avisar }) {
     const fecha = new Date().toLocaleString();
     const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    // 7 columnas × 8 filas = 56 boletos por hoja (tamaño cuadrado para recortar ~28mm × 28mm)
+    // Hoja A4 (21 × 29,7 cm) con margen de 1 cm: área útil 19 × 27,7 cm.
+    // 7 columnas × 10 filas = 70 boletos por hoja (cuadros de ~27mm × 27,7mm).
     const renderHojas = (cols, rows) => {
       const porHoja = cols * rows;
       const totalHojas = Math.ceil(tickets.length / porHoja);
@@ -1138,7 +1188,7 @@ export default function Dinamicas({ avisar }) {
               <span>${escH(cabeceraSorteo)} (PENDIENTES) · ${escH(rangoTexto)}</span>
               <span>Página ${Math.floor(i / porHoja) + 1} de ${totalHojas}</span>
             </div>
-            <div class="grid cols-${cols}">${celdas}</div>
+            <div class="grid cols-${cols}" style="grid-template-columns:repeat(${cols},minmax(0,1fr));grid-template-rows:repeat(${rows},minmax(0,1fr))">${celdas}</div>
           </div>
         `);
       }
@@ -1168,14 +1218,14 @@ export default function Dinamicas({ avisar }) {
         <title>${escH(titulo)}</title>
         <style>
           @page {
-            size: letter portrait;
-            margin: 4mm;
+            size: A4 portrait;
+            margin: 10mm;
           }
           * { box-sizing: border-box; }
           body {
             font-family: sans-serif;
             margin: 0;
-            padding: 4px;
+            padding: 0;
             color: #111827;
             background: #ffffff;
           }
@@ -1212,9 +1262,15 @@ export default function Dinamicas({ avisar }) {
             color: #ffffff !important;
             outline: 2px solid #3b82f6;
           }
+          /* Cada hoja ocupa TODA el área útil de la página (A4 - 1cm de margen),
+             así los boletos se estiran para llenar la hoja y no queda espacio vacío. */
           .hoja {
             page-break-after: always;
             break-after: page;
+            height: 276.5mm;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
           }
           .hoja:last-child {
             page-break-after: auto;
@@ -1222,15 +1278,21 @@ export default function Dinamicas({ avisar }) {
           }
           .hoja-header {
             display: flex;
+            flex: 0 0 auto;
             justify-content: space-between;
-            font-size: 8px;
+            font-size: 7px;
+            line-height: 1.1;
             color: #64748b;
-            margin-bottom: 3px;
+            margin-bottom: 1.5mm;
             font-weight: 700;
             text-transform: uppercase;
           }
           .grid {
             display: grid;
+            flex: 1 1 auto;
+            min-height: 0;
+            height: 100%;
+            width: 100%;
             gap: 2.5px;
           }
           .grid.cols-7 {
@@ -1257,13 +1319,13 @@ export default function Dinamicas({ avisar }) {
             background: #ffffff;
             box-sizing: border-box;
             text-align: center;
-            /* Altura automática: el cuadro se ajusta al contenido (pegado a las letras) */
-            height: auto;
+            /* Altura 100%: el cuadro se estira para llenar toda la hoja */
+            height: 100%;
             min-height: 0;
           }
           .cols-8 .ticket,
           .cols-6 .ticket {
-            height: auto;
+            height: 100%;
           }
 
           .ticket-header {
@@ -1390,9 +1452,9 @@ export default function Dinamicas({ avisar }) {
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <span style="font-size:12px;color:#475569;font-weight:600">Tamaño para cortar:</span>
-            <button id="btn7" class="btn-tam active" onclick="cambiarTam(7, 8, this)">✂️ Pequeño (7×8 · 56/hoja)</button>
-            <button id="btn8" class="btn-tam btn-sec" onclick="cambiarTam(8, 9, this)">✂️ Mini (8×9 · 72/hoja)</button>
-            <button id="btn6" class="btn-tam btn-sec" onclick="cambiarTam(6, 6, this)">✂️ Mediano (6×6 · 36/hoja)</button>
+            <button id="btn7" class="btn-tam active" onclick="cambiarTam(7, 10, this)">✂️ Pequeño (7×10 · 70/hoja)</button>
+            <button id="btn8" class="btn-tam btn-sec" onclick="cambiarTam(8, 11, this)">✂️ Mini (8×11 · 88/hoja)</button>
+            <button id="btn6" class="btn-tam btn-sec" onclick="cambiarTam(6, 8, this)">✂️ Mediano (6×8 · 48/hoja)</button>
             <button onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>
             <button class="btn-sec" onclick="
               var vC = document.getElementById('vista-cupones');
@@ -1411,7 +1473,7 @@ export default function Dinamicas({ avisar }) {
         </div>
 
         <div id="vista-cupones">
-          ${renderHojas(7, 8)}
+          ${renderHojas(7, 10)}
         </div>
 
         <div id="vista-tabla" style="display:none">
@@ -1465,7 +1527,7 @@ export default function Dinamicas({ avisar }) {
               var numPag = Math.floor(i / porHoja) + 1;
               html += '<div class=\"hoja\">'
                 + '<div class=\"hoja-header\"><span>' + ${JSON.stringify(cabeceraSorteo)} + '</span><span>Página ' + numPag + ' de ' + totalHojas + '</span></div>'
-                + '<div class=\"grid cols-' + cols + '\">' + celdas + '</div>'
+                + '<div class=\"grid cols-' + cols + '\" style=\"grid-template-columns:repeat(' + cols + ',minmax(0,1fr));grid-template-rows:repeat(' + rows + ',minmax(0,1fr))\">' + celdas + '</div>'
                 + '</div>';
             }
             document.getElementById('vista-cupones').innerHTML = html;

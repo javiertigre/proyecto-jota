@@ -9,7 +9,7 @@ create table if not exists registro_entregas (
   lugar_entrega_id bigint references lugares_entrega(id) on delete set null,
   lugar_texto text not null,
   fecha_entrega date not null default current_date,
-  estado text not null default 'P' check (estado in ('P', 'E')),
+  estado text not null default 'P' check (estado in ('P', 'D', 'E')),
   observacion text,
   tipo text not null default 'LP',
   destino text,
@@ -20,6 +20,11 @@ create table if not exists registro_entregas (
 alter table registro_entregas
   add column if not exists tipo text not null default 'LP',
   add column if not exists destino text;
+
+-- Estado 'D' = Deuda. Actualiza la restricción en bases ya creadas.
+alter table registro_entregas drop constraint if exists registro_entregas_estado_check;
+alter table registro_entregas
+  add constraint registro_entregas_estado_check check (estado in ('P', 'D', 'E'));
 
 -- Asegurar que lugar_entrega_id y cliente_id permitan valores nulos (para entregas al interior o clientes manuales)
 alter table registro_entregas

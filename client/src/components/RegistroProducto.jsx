@@ -227,33 +227,48 @@ export default function RegistroProducto({ fardos, productos, fardoSel, setFardo
         + '</div><div class="precio">Bs. ' + escH(p.precio ?? '') + '</div><div class="debe">Debe:</div></div></div>';
     };
     const ordenados = [...visibles].sort((a, b) => (a.correlativo ?? 0) - (b.correlativo ?? 0));
-    const POR_HOJA = 6 * 6; // 6 columnas × 6 filas
+    // Hoja A4 (21 × 29,7 cm) con margen de 1 cm: área útil 19 × 27,7 cm.
+    // 6 columnas × 7 filas = 42 números por hoja, estirados para llenar todo el alto.
+    const COLS = 6;
+    const ROWS = 7;
+    const POR_HOJA = COLS * ROWS;
+    const totalHojas = Math.max(1, Math.ceil(ordenados.length / POR_HOJA));
     const hojas = [];
     for (let i = 0; i < ordenados.length; i += POR_HOJA) {
-      hojas.push('<div class="hoja"><div class="grid">' + ordenados.slice(i, i + POR_HOJA).map(celdas).join('') + '</div></div>');
+      const numPag = Math.floor(i / POR_HOJA) + 1;
+      hojas.push(
+        '<div class="hoja">'
+        + '<div class="hoja-header"><span>' + escH(titulo) + '</span><span>Página ' + numPag + ' de ' + totalHojas + '</span></div>'
+        + '<div class="grid" style="grid-template-columns:repeat(' + COLS + ',minmax(0,1fr));grid-template-rows:repeat(' + ROWS + ',minmax(0,1fr))">'
+        + ordenados.slice(i, i + POR_HOJA).map(celdas).join('')
+        + '</div></div>'
+      );
     }
     const w = window.open('', '_blank');
     if (!w) return;
     w.document.write('<html><head><title>' + escH(titulo) + '</title><style>'
-      + '@page{size:letter portrait;margin:4mm}'
-      + 'body{font-family:sans-serif;padding:4px;color:#111}'
-      + 'h2{margin:0 0 2px;font-size:15px} .sub{color:#555;margin:0 0 6px;font-size:11px}'
-      + '.hoja{page-break-after:always;break-after:page}'
+      + '@page{size:A4 portrait;margin:10mm}'
+      + '*{box-sizing:border-box}'
+      + 'body{font-family:sans-serif;margin:0;padding:0;color:#111}'
+      + '.no-print{background:#f8fafc;border:1px solid #cbd5e1;padding:8px 12px;border-radius:8px;margin:0 0 8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;color:#475569}'
+      + '.no-print button{background:#1e293b;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px}'
+      + '.hoja{height:276.5mm;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page}'
       + '.hoja:last-child{page-break-after:auto;break-after:auto}'
-      + '.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:3px}'
-      + '.item{border:1px solid #999;border-radius:4px;padding:4px;display:flex;flex-direction:column;align-items:center;gap:3px;page-break-inside:avoid;break-inside:avoid;text-align:center}'
-      + '.foto{position:relative;width:100%;height:62px;overflow:hidden;border-radius:3px;background:#f5f5f5;display:flex;align-items:center;justify-content:center;font-size:13px;color:#888;container-type:size}'
+      + '.hoja-header{flex:0 0 auto;display:flex;justify-content:space-between;gap:10px;font-size:7px;line-height:1.1;color:#64748b;margin-bottom:1.5mm;font-weight:700;text-transform:uppercase}'
+      + '.grid{flex:1 1 auto;min-height:0;width:100%;display:grid;gap:2.5px}'
+      + '.item{border:1px solid #999;border-radius:4px;padding:3px;height:100%;min-height:0;display:flex;flex-direction:column;align-items:center;gap:2px;overflow:hidden;page-break-inside:avoid;break-inside:avoid;text-align:center}'
+      + '.foto{position:relative;flex:1 1 auto;width:100%;min-height:0;overflow:hidden;border-radius:3px;background:#f5f5f5;display:flex;align-items:center;justify-content:center;font-size:13px;color:#888;container-type:size}'
       + '.foto img{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);max-width:100%;max-height:100%;object-fit:contain;display:block}'
       + '.foto img.vertical{max-width:none;max-height:none;width:100cqh;height:100cqw;transform:translate(-50%,-50%) rotate(90deg)}'
-      + '.datos{min-width:0;width:100%}'
+      + '.datos{flex:0 0 auto;min-width:0;width:100%}'
       + '.codigo{font-size:11px;font-weight:700;word-break:break-word;line-height:1.15}'
-      + '.precio{font-size:13px;font-weight:700;line-height:1.2;margin-top:2px}'
-      + '.debe{font-size:11px;font-weight:700;margin-top:2px;border-top:1px solid #bbb;padding-top:2px}'
-      + '@media print{.no-print{display:none}}'
+      + '.precio{font-size:13px;font-weight:700;line-height:1.2;margin-top:1px}'
+      + '.debe{font-size:11px;font-weight:700;margin-top:1px;border-top:1px solid #bbb;padding-top:1px}'
+      + '@media print{.no-print{display:none!important}body{padding:0}}'
       + '</style></head><body>'
-      + '<h2>' + escH(titulo) + '</h2><p class="sub">' + escH(fecha) + ' · ' + visibles.length + ' producto(s)</p>'
+      + '<div class="no-print"><span><strong>' + escH(titulo) + '</strong> · ' + escH(fecha) + ' · ' + visibles.length + ' producto(s)</span>'
+      + '<button onclick="window.print()">🖨️ Imprimir / Guardar PDF</button></div>'
       + hojas.join('')
-      + '<p class="no-print"><button onclick="window.print()">Imprimir / Guardar PDF</button></p>'
       + '</body></html>');
     w.document.close();
     w.focus();

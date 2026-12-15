@@ -15,6 +15,11 @@ const hoyISO = () => {
 };
 const dinero = (n) => (Number(n) || 0).toFixed(2);
 const soloDigitos = (v) => String(v || '').replace(/\D/g, '');
+// Clave del celular: últimos 8 dígitos (ignora prefijos como 591 y formatos).
+const claveCelular = (v) => {
+  const d = soloDigitos(v);
+  return d.length > 8 ? d.slice(-8) : d;
+};
 
 const formVacio = {
   fecha_venta: '', precio_venta: '', deposito_cliente: '', celular_cliente: '',
@@ -137,10 +142,10 @@ export default function Ventas({ fardos, avisar }) {
 
   // Busca el celular en las ventas anteriores y en el registro de clientes.
   // Se descarta la respuesta si el usuario siguió escribiendo otro número.
-  const buscarDatosCelular = async (valor, celLimpio) => {
+  const buscarDatosCelular = async (valor, celClave) => {
     try {
       const r = await api.get('/api/ventas/por-celular?celular=' + encodeURIComponent(String(valor).trim()));
-      if (soloDigitos(celularActualRef.current) !== celLimpio) return;
+      if (claveCelular(celularActualRef.current) !== celClave) return;
       if (r.venta) {
         setForm((f) => ({
           ...f,
@@ -156,13 +161,23 @@ export default function Ventas({ fardos, avisar }) {
     } catch {
       // sigue con el registro de clientes
     }
-    if (soloDigitos(celularActualRef.current) !== celLimpio) return;
-    const c = clientes.find((x) => soloDigitos(x.celular) === celLimpio);
+    if (claveCelular(celularActualRef.current) !== celClave) return;
+    let c = clientes.find((x) => claveCelular(x.celular) === celClave) || null;
+    // Si no está en la lista cargada, se consulta la base de datos:
+    // puede haberse registrado desde el Cuadre u otro dispositivo.
+    if (!c) {
+      const rl = await api.get('/api/clientes').catch(() => null);
+      if (claveCelular(celularActualRef.current) !== celClave) return;
+      if (rl && rl.clientes) {
+        setClientes(rl.clientes);
+        c = rl.clientes.find((x) => claveCelular(x.celular) === celClave) || null;
+      }
+    }
     if (c) {
       setForm((f) => ({
         ...f,
         celular_cliente: valor,
-        nombre_cliente: [c.nombre, c.apellido_paterno, c.apellido_materno].filter(Boolean).join(' '),
+        nombre_cliente: [c.nombre, c.apellido_paterno, c.apellido_materno].filter((x) => x && x !== '—').join(' '),
         ciudad: c.ciudad || ''
       }));
       setClienteHint('✓ Cliente encontrado en el registro.');
@@ -198,7 +213,7 @@ export default function Ventas({ fardos, avisar }) {
     setClienteHint('Buscando...');
     temporizadorCelularRef.current = setTimeout(() => {
       temporizadorCelularRef.current = null;
-      buscarDatosCelular(valor, celLimpio);
+      buscarDatosCelular(valor, claveCelular(valor));
     }, 600);
   };
 
@@ -224,27 +239,38 @@ export default function Ventas({ fardos, avisar }) {
       clearTimeout(temporizadorCelularRef.current);
       temporizadorCelularRef.current = null;
     }
-    const celLimpio = soloDigitos(form.celular_cliente);
-    if (celLimpio.length < 6) return;
+    const celClave = claveCelular(form.celular_cliente);
+    if (soloDigitos(form.celular_cliente).length < 6) return;
     // Al editar una venta existente, no molestar si el celular no cambió.
-    const celOriginal = soloDigitos(editando?.venta?.celular_cliente || '');
-    if (editando?.venta && celLimpio === celOriginal) {
+    const celOriginal = claveCelular(editando?.venta?.celular_cliente || '');
+    if (editando?.venta && celClave === celOriginal) {
       setCelularNoRegistrado(false);
       return;
     }
-    if (clientes.some((c) => soloDigitos(c.celular) === celLimpio)) {
+    if (clientes.some((c) => claveCelular(c.celular) === celClave)) {
       setCelularNoRegistrado(false);
       return;
     }
     try {
       const r = await api.get('/api/ventas/por-celular?celular=' + encodeURIComponent(String(form.celular_cliente).trim()));
-      if (soloDigitos(celularActualRef.current) !== celLimpio) return;
+      if (claveCelular(celularActualRef.current) !== celClave) return;
       if (r.venta) {
         setCelularNoRegistrado(false);
         return;
       }
     } catch {
-      // si falla la consulta, se asume que no existe
+      // si falla la consulta, se sigue con la búsqueda en clientes
+    }
+    // La lista local puede estar desactualizada: se consulta la base de datos
+    // antes de pedir registrar al cliente (evita el aviso de "ya registrado").
+    const rl = await api.get('/api/clientes').catch(() => null);
+    if (claveCelular(celularActualRef.current) !== celClave) return;
+    if (rl && rl.clientes) {
+      setClientes(rl.clientes);
+      if (rl.clientes.some((c) => claveCelular(c.celular) === celClave)) {
+        setCelularNoRegistrado(false);
+        return;
+      }
     }
     setCelularNoRegistrado(true);
   };
@@ -270,10 +296,9 @@ export default function Ventas({ fardos, avisar }) {
       .filter(Boolean)
       .join(' ');
     try {
+      const partes = dividirNombreCompleto(nombreCompleto);
       await api.post('/api/clientes', {
-        nombre: String(nuevoCliente.nombre || '').trim(),
-        apellido_paterno: String(nuevoCliente.apellido_paterno || '').trim(),
-        apellido_materno: String(nuevoCliente.apellido_materno || '').trim(),
+        ...partes,
         ciudad: String(nuevoCliente.ciudad || '').trim(),
         celular: String(nuevoCliente.celular || '').trim()
       });
@@ -414,11 +439,19 @@ export default function Ventas({ fardos, avisar }) {
     e.preventDefault();
     try {
       // Si el celular no está en el registro de clientes, se pide registrarlo en el modal.
-      const celLimpio = soloDigitos(form.celular_cliente);
-      const celOriginal = soloDigitos(editando?.venta?.celular_cliente || '');
-      const registrado = clientes.some((c) => soloDigitos(c.celular) === celLimpio);
+      // Se consulta la base de datos si la lista local no lo tiene (pudo registrarse en Cuadre).
+      const celClave = claveCelular(form.celular_cliente);
+      const celOriginal = claveCelular(editando?.venta?.celular_cliente || '');
+      let registrado = clientes.some((c) => claveCelular(c.celular) === celClave);
+      if (celClave && !registrado) {
+        const rl = await api.get('/api/clientes').catch(() => null);
+        if (rl && rl.clientes) {
+          setClientes(rl.clientes);
+          registrado = rl.clientes.some((c) => claveCelular(c.celular) === celClave);
+        }
+      }
       const esNuevaVenta = !editando?.venta;
-      if (celLimpio && !registrado && (esNuevaVenta || celLimpio !== celOriginal)) {
+      if (celClave && !registrado && (esNuevaVenta || celClave !== celOriginal)) {
         abrirModalNuevoCliente(form.celular_cliente);
         avisar('info', 'Ese celular no está registrado. Registra al nuevo cliente para continuar.');
         return;
