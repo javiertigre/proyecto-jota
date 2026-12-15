@@ -24,6 +24,18 @@ function tabInicial(rol) {
   return 'registro';
 }
 
+// El catálogo público se abre con un link especial: ?catalogo=1 o #productos
+function esCatalogoPublico() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('catalogo') || params.has('productos')) return true;
+    const hash = window.location.hash.replace(/^#/, '').toLowerCase();
+    return hash === 'catalogo' || hash === 'productos';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [sesion, setSesion] = useState(null);
   const [cargando, setCargando] = useState(true);
@@ -42,6 +54,8 @@ export default function App() {
     setTimeout(() => setMsg(null), 4000);
   };
 
+  const modoPublico = esCatalogoPublico();
+
   const cargarDatos = async (silencioso = false) => {
     try {
       const [rf, rp] = await Promise.all([api.get('/api/fardos'), api.get('/api/productos')]);
@@ -59,6 +73,10 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (esCatalogoPublico()) {
+      setCargando(false);
+      return;
+    }
     api.get('/api/me')
       .then((me) => {
         setSesion(me);
@@ -94,6 +112,25 @@ export default function App() {
     setTab('registro');
     setMostrarBienvenida(true);
   };
+
+  if (modoPublico) {
+    return (
+      <div className="app">
+        <div className="topbar" style={{ justifyContent: 'center' }}>
+          <div className="brand">
+            <div className="logo" title="JC"><img src="/JC.jpeg" alt="JC" /></div>
+            <div className="brand-name">Capricornio<small>Detalles · JC</small></div>
+          </div>
+        </div>
+        {msg && (
+          <div className="aviso-flotante" role="status" aria-live="polite">
+            <p className={msg.tipo === 'exito' ? 'success' : 'error'}>{msg.texto}</p>
+          </div>
+        )}
+        <Productos esAdmin={false} avisar={avisar} />
+      </div>
+    );
+  }
 
   if (mostrarBienvenida) {
     return (

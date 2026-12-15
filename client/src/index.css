@@ -153,6 +153,21 @@ button:disabled { opacity: .6; cursor: not-allowed; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .actions button + button, .actions a + button, .actions button + a { margin-left: 0; }
 .actions .btn-primary, .actions .btn-blue { width: auto; }
+.btn-whatsapp-producto {
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: #25d366;
+  color: #062b16;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background .15s ease, transform .1s ease;
+}
+.btn-whatsapp-producto:hover { background: #1ebe5b; }
+.btn-whatsapp-producto:active { transform: scale(.99); }
+.btn-whatsapp-producto:disabled { opacity: .65; cursor: wait; }
 
 /* ===== Grupo botones principales de entrega (móvil y escritorio) ===== */
 .btn-grupo-entregas {

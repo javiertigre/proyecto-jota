@@ -4,6 +4,13 @@ import { api } from '../api.js';
 const formVacio = { nombre: '', descripcion: '' };
 // Cada cuánto avanza automáticamente el carrusel (ms)
 const AUTO_AVANCE_MS = 5000;
+// Celular de Capricornio Detalles para consultas de productos.
+const CELULAR_CONSULTAS = '77703484';
+
+const mensajeConsultaProducto = (p) => {
+  const nombre = String(p?.nombre || 'este producto').trim();
+  return `Hola 👋, vi el producto *${nombre}* en el catálogo de Capricornio Detalles.\n\n¿Está disponible?`;
+};
 
 function nombreDesdeArchivo(file) {
   return String(file && file.name ? file.name : 'archivo');
@@ -20,6 +27,7 @@ export default function Productos({ esAdmin = false, avisar }) {
   const [guardando, setGuardando] = useState(false);
   const [carruseles, setCarruseles] = useState({});
   const [medidas, setMedidas] = useState({});
+  const [consultandoId, setConsultandoId] = useState(null);
 
   const registrarMedida = (id, img) => {
     if (!id || !img) return;
@@ -174,6 +182,19 @@ export default function Productos({ esAdmin = false, avisar }) {
     }
   };
 
+  // Copia el link del catálogo público para compartirlo (no requiere iniciar sesión).
+  const copiarLinkPublico = async () => {
+    const base = window.location.origin + window.location.pathname;
+    const url = base + '?catalogo=1';
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('sin portapapeles');
+      await navigator.clipboard.writeText(url);
+      avisar('exito', 'Link del catálogo copiado: ' + url);
+    } catch {
+      window.prompt('Copia el link del catálogo para compartirlo:', url);
+    }
+  };
+
   const moverCarrusel = (productoId, total, delta) => {
     if (total <= 1) return;
     setCarruseles((prev) => {
@@ -191,6 +212,80 @@ export default function Productos({ esAdmin = false, avisar }) {
     [mediaExistente, archivosNuevos]
   );
 
+  // Envía una consulta por WhatsApp con la foto del producto.
+  // En móvil comparte la imagen + texto; en escritorio descarga la foto y abre el chat.
+  const consultarProducto = async (p) => {
+    const media = Array.isArray(p.media) ? p.media : [];
+    const idx = media.length > 0 ? Math.min(carruseles[p.id] || 0, media.length - 1) : 0;
+    const actual = media[idx];
+    const foto = (actual && actual.tipo !== 'video')
+      ? actual
+      : media.find((m) => m.tipo !== 'video') || null;
+    const texto = mensajeConsultaProducto(p);
+    const urlWhatsApp = 'https://wa.me/591' + CELULAR_CONSULTAS + '?text=' + encodeURIComponent(texto);
+
+    setConsultandoId(p.id);
+    try {
+      let archivo = null;
+      if (foto && foto.url) {
+        try {
+          const resp = await fetch(foto.url);
+          if (resp.ok) {
+            const blob = await resp.blob();
+            const tipo = blob.type || 'image/jpeg';
+            const ext = (tipo.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+            archivo = new File([blob], 'producto-' + p.id + '.' + ext, { type: tipo });
+          }
+        } catch {
+          archivo = null;
+        }
+      }
+
+      // Móviles: compartir imagen + mensaje directamente en el menú del sistema.
+      if (archivo && navigator.canShare && navigator.canShare({ files: [archivo] })) {
+        try {
+          await navigator.share({
+            files: [archivo],
+            text: texto,
+            title: 'Consulta: ' + (p.nombre || 'Producto')
+          });
+          avisar('exito', 'Elige WhatsApp para enviar la foto y la consulta.');
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          // Si falla el compartir, se continúa con el enlace de WhatsApp.
+        }
+      }
+
+      // Escritorio: descargar la foto para adjuntarla manualmente en WhatsApp.
+      if (archivo) {
+        const url = URL.createObjectURL(archivo);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = archivo.name;
+        enlace.style.display = 'none';
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+      }
+
+      const ventana = window.open(urlWhatsApp, '_blank');
+      if (!ventana) {
+        avisar('error', 'Permite las ventanas emergentes para abrir WhatsApp.');
+        return;
+      }
+      avisar(
+        'exito',
+        archivo
+          ? 'Foto descargada. Adjúntala en WhatsApp y envía la consulta.'
+          : 'Se abrió WhatsApp con la consulta lista para enviar.'
+      );
+    } finally {
+      setConsultandoId(null);
+    }
+  };
+
   return (
     <>
       <div className="card">
@@ -202,9 +297,14 @@ export default function Productos({ esAdmin = false, avisar }) {
             </p>
           </div>
           {esAdmin && (
-            <button type="button" className="btn-primary" onClick={abrirNuevo} style={{ whiteSpace: 'nowrap' }}>
-              ＋ Nuevo Producto
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn-secundario" onClick={copiarLinkPublico} style={{ whiteSpace: 'nowrap' }}>
+                🔗 Copiar link del catálogo
+              </button>
+              <button type="button" className="btn-primary" onClick={abrirNuevo} style={{ whiteSpace: 'nowrap' }}>
+                ＋ Nuevo Producto
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -362,12 +462,23 @@ export default function Productos({ esAdmin = false, avisar }) {
                     <p style={{ margin: 0, fontSize: 13, color: '#94a3b8' }}>Sin descripción.</p>
                   )}
 
-                  {esAdmin && (
-                    <div style={{ display: 'flex', gap: 8, marginTop: 'auto', paddingTop: 10 }}>
-                      <button type="button" className="btn-edit" onClick={() => abrirEditar(p)}>Editar</button>
-                      <button type="button" className="btn-del" onClick={() => eliminar(p)}>Eliminar</button>
-                    </div>
-                  )}
+                  <div style={{ marginTop: 'auto', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn-whatsapp-producto"
+                      onClick={() => consultarProducto(p)}
+                      disabled={consultandoId === p.id}
+                      title="Enviar la foto del producto por WhatsApp y preguntar si está disponible"
+                    >
+                      {consultandoId === p.id ? '⏳ Preparando...' : '📲 Preguntar si está disponible'}
+                    </button>
+                    {esAdmin && (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button type="button" className="btn-edit" onClick={() => abrirEditar(p)}>Editar</button>
+                        <button type="button" className="btn-del" onClick={() => eliminar(p)}>Eliminar</button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );
