@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 
 const formVacio = { nombre: '', descripcion: '' };
@@ -16,6 +16,38 @@ function nombreDesdeArchivo(file) {
   return String(file && file.name ? file.name : 'archivo');
 }
 
+// ----- Registro de visitas al catálogo (sin datos personales) -----
+const VISITANTE_KEY = 'catalogo_visitante_id';
+const VISITA_SESION_KEY = 'catalogo_visita_registrada';
+let visitaRegistradaEnMemoria = false;
+
+function obtenerVisitanteId() {
+  try {
+    let id = localStorage.getItem(VISITANTE_KEY);
+    if (!id) {
+      id = (globalThis.crypto && globalThis.crypto.randomUUID)
+        ? globalThis.crypto.randomUUID()
+        : 'v-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      localStorage.setItem(VISITANTE_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'v-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  }
+}
+
+function fechaLocalISO(valor) {
+  const d = valor ? new Date(valor) : new Date();
+  if (isNaN(d.getTime())) return '';
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function formatearFechaHora(valor) {
+  const d = new Date(valor);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' });
+}
+
 export default function Productos({ esAdmin = false, avisar, modoPublico = false }) {
   const [productos, setProductos] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -29,6 +61,11 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
   const [medidas, setMedidas] = useState({});
   const [consultandoId, setConsultandoId] = useState(null);
   const [visor, setVisor] = useState(null);
+  const [visitas, setVisitas] = useState([]);
+  const [cargandoVisitas, setCargandoVisitas] = useState(false);
+  const [errorVisitas, setErrorVisitas] = useState(null);
+  // Evita que se acumulen recargas silenciosas si la red está lenta.
+  const recargaEnCurso = useRef(false);
 
   const abrirVisor = (p, url) => {
     const imagenes = (Array.isArray(p.media) ? p.media : [])
@@ -70,19 +107,85 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
     });
   };
 
-  const cargar = async () => {
+  const cargar = async (silencioso = false) => {
+    if (silencioso && recargaEnCurso.current) return;
+    recargaEnCurso.current = true;
     try {
-      setCargando(true);
+      if (!silencioso) setCargando(true);
       const r = await api.get('/api/catalogo');
       setProductos(r.productos || []);
     } catch (err) {
-      avisar('error', err.message);
+      if (!silencioso) avisar('error', err.message);
     } finally {
-      setCargando(false);
+      recargaEnCurso.current = false;
+      if (!silencioso) setCargando(false);
     }
   };
 
   useEffect(() => { cargar(); }, []);
+
+  // Registra una visita cada vez que alguien abre el catálogo público
+  // (una sola vez por pestaña/sesión; no guarda datos personales).
+  useEffect(() => {
+    if (!modoPublico || visitaRegistradaEnMemoria) return;
+    try {
+      if (sessionStorage.getItem(VISITA_SESION_KEY)) {
+        visitaRegistradaEnMemoria = true;
+        return;
+      }
+      sessionStorage.setItem(VISITA_SESION_KEY, '1');
+    } catch { /* sin sessionStorage: se registra igual */ }
+    visitaRegistradaEnMemoria = true;
+    api.post('/api/visitas', { visitante_id: obtenerVisitanteId() }).catch(() => {
+      // Silencioso: si falta la tabla o falla la red, el catálogo sigue funcionando.
+    });
+  }, [modoPublico]);
+
+  const cargarVisitas = async () => {
+    try {
+      setCargandoVisitas(true);
+      const r = await api.get('/api/visitas');
+      setVisitas(Array.isArray(r.visitas) ? r.visitas : []);
+      setErrorVisitas(null);
+    } catch (err) {
+      setErrorVisitas((err && err.message) || 'No se pudieron cargar las visitas.');
+    } finally {
+      setCargandoVisitas(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!esAdmin || modoPublico) return;
+    cargarVisitas();
+  }, [esAdmin, modoPublico]);
+
+  const resumenVisitas = useMemo(() => {
+    const hoy = fechaLocalISO();
+    const personas = new Set();
+    let visitasHoy = 0;
+    visitas.forEach((v) => {
+      if (v && v.visitante_id) personas.add(String(v.visitante_id));
+      if (v && fechaLocalISO(v.created_at) === hoy) visitasHoy += 1;
+    });
+    return { total: visitas.length, personas: personas.size, hoy: visitasHoy };
+  }, [visitas]);
+
+  // Recarga silenciosa: mantiene el catálogo público al día con los cambios
+  // hechos desde otros celulares o computadoras, sin mostrar "Cargando...".
+  useEffect(() => {
+    if (!modoPublico) return undefined;
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') cargar(true);
+    };
+    const id = setInterval(alVolver, 15000);
+    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener('focus', alVolver);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener('focus', alVolver);
+    };
+  }, [modoPublico]);
 
   // Avance automático del carrusel para cada producto con más de una foto/video
   useEffect(() => {
@@ -180,25 +283,34 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
       }
       archivosNuevos.forEach((f) => fd.append('media', f));
 
-      if (editId) {
-        await api.putForm('/api/catalogo/' + editId, fd);
+      const esEdicion = !!editId;
+      let resultado;
+      if (esEdicion) {
+        resultado = await api.putForm('/api/catalogo/' + editId, fd);
         avisar('exito', 'Producto actualizado correctamente.');
       } else {
-        await api.postForm('/api/catalogo', fd);
+        resultado = await api.postForm('/api/catalogo', fd);
         avisar('exito', 'Producto agregado al catálogo.');
+      }
+      // Muestra el producto de inmediato sin esperar a que se vuelva a leer el catálogo.
+      const guardado = resultado && resultado.producto;
+      if (guardado) {
+        setProductos((prev) => esEdicion
+          ? prev.map((p) => (String(p.id) === String(guardado.id) ? guardado : p))
+          : [guardado, ...prev]);
       }
       setForm(formVacio);
       setEditId(null);
       setMediaExistente([]);
       setArchivosNuevos([]);
-      if (seguir && !editId) {
+      if (seguir && !esEdicion) {
         // Mantiene la ventana abierta para registrar otro producto de inmediato.
-        await cargar();
         avisar('exito', 'Producto agregado. Puedes subir otro.');
       } else {
         setModalAbierto(false);
-        await cargar();
       }
+      // Sincroniza en segundo plano con lo guardado en la nube.
+      cargar(true);
     } catch (err) {
       avisar('error', err.message);
     } finally {
@@ -208,11 +320,14 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
 
   const eliminar = async (p) => {
     if (!window.confirm(`¿Eliminar el producto "${p.nombre}" del catálogo?`)) return;
+    const anteriores = productos;
+    setProductos((prev) => prev.filter((x) => String(x.id) !== String(p.id)));
     try {
       await api.del('/api/catalogo/' + p.id);
       avisar('exito', 'Producto eliminado.');
-      await cargar();
+      cargar(true);
     } catch (err) {
+      setProductos(anteriores);
       avisar('error', err.message);
     }
   };
@@ -334,7 +449,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
             <span className="catalogo-etiqueta">✨ Capricornio Detalles</span>
             <h1>Solicita tu producto al <em>77703484</em></h1>
             <p className="catalogo-tagline">Tu tienda virtual Capri-Jota</p>
-            <p>Moda, accesorios y detalles que enamoran. Consulta disponibilidad por WhatsApp.</p>
+            <p>Moda, Productos, Accesorios y detalles que enamoran. Consulta disponibilidad por WhatsApp.</p>
             {esAdmin && (
               <span className="catalogo-admin-badge">👑 Sesión de administrador</span>
             )}
@@ -370,6 +485,60 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {esAdmin && !modoPublico && (
+        <div className="card" style={{ marginTop: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <h3 style={{ margin: 0 }}>👀 Visitas al catálogo</h3>
+              <p className="hint" style={{ margin: '4px 0 0' }}>
+                Personas que abrieron el link público de productos. “Personas distintas” cuenta dispositivos/navegadores únicos, sin datos personales.
+              </p>
+            </div>
+            <button type="button" className="btn-secundario" onClick={cargarVisitas} disabled={cargandoVisitas}>
+              {cargandoVisitas ? 'Actualizando...' : '🔄 Actualizar'}
+            </button>
+          </div>
+
+          {errorVisitas ? (
+            <p className="hint" style={{ color: '#b91c1c', margin: '10px 0 0' }}>{errorVisitas}</p>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+                {[
+                  { etiqueta: 'Visitas totales', valor: resumenVisitas.total, color: '#1d4ed8' },
+                  { etiqueta: 'Personas distintas', valor: resumenVisitas.personas, color: '#047857' },
+                  { etiqueta: 'Visitas de hoy', valor: resumenVisitas.hoy, color: '#b45309' }
+                ].map((d) => (
+                  <div
+                    key={d.etiqueta}
+                    style={{
+                      flex: '1 1 150px', minWidth: 140, padding: '10px 14px', borderRadius: 10,
+                      border: '1px solid #e2e8f0', background: '#f8fafc'
+                    }}
+                  >
+                    <div style={{ fontSize: 26, fontWeight: 800, color: d.color, lineHeight: 1.1 }}>{d.valor}</div>
+                    <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>{d.etiqueta}</div>
+                  </div>
+                ))}
+              </div>
+
+              {visitas.length > 0 && (
+                <details style={{ marginTop: 12 }}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 13, color: '#334155' }}>
+                    Ver últimas visitas ({Math.min(visitas.length, 50)})
+                  </summary>
+                  <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#475569', maxHeight: 220, overflowY: 'auto' }}>
+                    {visitas.slice(0, 50).map((v) => (
+                      <li key={v.id}>{formatearFechaHora(v.created_at)}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </>
+          )}
         </div>
       )}
 

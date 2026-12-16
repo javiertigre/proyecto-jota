@@ -2204,19 +2204,22 @@ async function route(method, rawPath, body) {
   const CATALOGO_RUTA = 'productos/catalogo.json';
 
   async function leerCatalogoProductos() {
+    // 1) Lectura pública con marca de tiempo única: evita que el CDN de Supabase
+    //    devuelva una copia vieja del catálogo justo después de guardar.
+    try {
+      const url = `${supabaseUrl}/storage/v1/object/public/${CATALOGO_BUCKET}/${CATALOGO_RUTA}?t=${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json)) return json;
+      }
+    } catch { /* continúa con la descarga autenticada */ }
+    // 2) Respaldo con el cliente de Supabase (por si el bucket no es público).
     try {
       const { data, error } = await supabase.storage.from(CATALOGO_BUCKET).download(CATALOGO_RUTA);
       if (!error && data) {
         const texto = await data.text();
         const json = JSON.parse(texto || '[]');
-        if (Array.isArray(json)) return json;
-      }
-    } catch { /* continúa con el fetch público */ }
-    try {
-      const url = `${supabaseUrl}/storage/v1/object/public/${CATALOGO_BUCKET}/${CATALOGO_RUTA}?t=${Date.now()}`;
-      const res = await fetch(url, { cache: 'no-store' });
-      if (res.ok) {
-        const json = await res.json();
         if (Array.isArray(json)) return json;
       }
     } catch { /* catálogo aún no existe */ }
@@ -2371,6 +2374,33 @@ async function route(method, rawPath, body) {
     productos[indice] = actualizado;
     await guardarCatalogoProductos(productos);
     return { ok: true, producto: actualizado };
+  }
+
+  // ----- Visitas al catálogo público (registro y contador) -----
+  // La tabla y sus permisos se crean con auth-supabase/VISITAS_CATALOGO.sql
+  if (method === 'POST' && path === '/api/visitas') {
+    const { visitante_id, producto_id } = body || {};
+    const visitante = String(visitante_id || '').trim().slice(0, 100);
+    if (!visitante) throw new Error('Falta identificar al visitante.');
+    const fila = { visitante_id: visitante };
+    if (producto_id) fila.producto_id = String(producto_id).trim().slice(0, 100);
+    const { error } = await supabase.from('visitas_catalogo').insert(fila);
+    if (error) {
+      if (esFaltaTabla(error)) {
+        throw new Error('Falta crear la tabla de visitas (visitas_catalogo). Ejecuta auth-supabase/VISITAS_CATALOGO.sql en el SQL Editor de Supabase y vuelve a intentar.');
+      }
+      throw new Error('No se pudo registrar la visita: ' + error.message);
+    }
+    return { ok: true };
+  }
+
+  if (method === 'GET' && path === '/api/visitas') {
+    const visitas = await traerTodas(() =>
+      supabase.from('visitas_catalogo').select('*')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+    );
+    return { visitas: visitas || [] };
   }
 
   throw new Error('Ruta no soportada: ' + method + ' ' + path);
