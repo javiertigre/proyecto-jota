@@ -183,7 +183,7 @@ export default function App() {
   const nombre = sesion.profile?.full_name || sesion.user?.email;
 
   return (
-    <div className="app" onClick={() => { setMenuAbierto(false); setNavAbierto(false); }}>
+    <div className={'app' + (tab === 'productos' ? ' app-catalogo' : '')} onClick={() => { setMenuAbierto(false); setNavAbierto(false); }}>
       <div className="topbar">
         <button className="hamburger" aria-label="Menú" onClick={(e) => { e.stopPropagation(); setNavAbierto(!navAbierto); setMenuAbierto(false); }}>☰</button>
         <div className="brand">
@@ -317,7 +317,7 @@ export default function App() {
       )}
 
       {tab === 'productos' && (
-        <Productos esAdmin={esAdmin} avisar={avisar} />
+        <Productos esAdmin={esAdmin} avisar={avisar} modoPublico />
       )}
 
       {/* Navegación inferior para celular */}

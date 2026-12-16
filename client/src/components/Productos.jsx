@@ -28,6 +28,35 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
   const [carruseles, setCarruseles] = useState({});
   const [medidas, setMedidas] = useState({});
   const [consultandoId, setConsultandoId] = useState(null);
+  const [visor, setVisor] = useState(null);
+
+  const abrirVisor = (p, url) => {
+    const imagenes = (Array.isArray(p.media) ? p.media : [])
+      .filter((m) => m && m.tipo !== 'video' && m.url)
+      .map((m) => ({ url: m.url, id: m.id || m.url }));
+    if (!imagenes.length) return;
+    const indice = Math.max(0, imagenes.findIndex((m) => m.url === url));
+    setVisor({ nombre: p.nombre || 'Producto', imagenes, indice });
+  };
+
+  const moverVisor = (delta) => {
+    setVisor((v) => {
+      if (!v || v.imagenes.length <= 1) return v;
+      const total = v.imagenes.length;
+      return { ...v, indice: (v.indice + delta + total) % total };
+    });
+  };
+
+  useEffect(() => {
+    if (!visor) return undefined;
+    const alTeclear = (e) => {
+      if (e.key === 'Escape') setVisor(null);
+      if (e.key === 'ArrowLeft') moverVisor(-1);
+      if (e.key === 'ArrowRight') moverVisor(1);
+    };
+    window.addEventListener('keydown', alTeclear);
+    return () => window.removeEventListener('keydown', alTeclear);
+  }, [visor]);
 
   const registrarMedida = (id, img) => {
     if (!id || !img) return;
@@ -386,7 +415,12 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
 
             return (
               <article key={p.id} className="catalogo-card">
-                <div className="catalogo-media" style={{ aspectRatio: proporcion }}>
+                <div
+                  className={'catalogo-media' + (actual && actual.tipo !== 'video' ? ' catalogo-media-clicable' : '')}
+                  style={{ aspectRatio: proporcion }}
+                  onClick={actual && actual.tipo !== 'video' ? () => abrirVisor(p, actual.url) : undefined}
+                  title={actual && actual.tipo !== 'video' ? 'Clic para ver la foto completa' : undefined}
+                >
                   {actual ? (
                     actual.tipo === 'video' ? (
                       <video
@@ -405,7 +439,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
                         src={actual.url}
                         alt={p.nombre}
                         onLoad={(e) => registrarMedida(actual.id, e.currentTarget)}
-                        className="catalogo-media-el"
+                        className="catalogo-media-el catalogo-media-zoom"
                         loading="lazy"
                         style={esRetrato && medida ? {
                           position: 'absolute',
@@ -425,7 +459,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
                     <>
                       <button
                         type="button"
-                        onClick={() => moverCarrusel(p.id, total, -1)}
+                        onClick={(e) => { e.stopPropagation(); moverCarrusel(p.id, total, -1); }}
                         aria-label="Anterior"
                         className="catalogo-nav catalogo-nav-prev"
                       >
@@ -433,7 +467,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
                       </button>
                       <button
                         type="button"
-                        onClick={() => moverCarrusel(p.id, total, 1)}
+                        onClick={(e) => { e.stopPropagation(); moverCarrusel(p.id, total, 1); }}
                         aria-label="Siguiente"
                         className="catalogo-nav catalogo-nav-next"
                       >
@@ -494,6 +528,38 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
         <button type="button" className="catalogo-fab" onClick={abrirNuevo} aria-label="Subir producto">
           ＋
         </button>
+      )}
+
+      {visor && (
+        <div className="catalogo-visor" onClick={() => setVisor(null)} role="dialog" aria-modal="true" aria-label={'Foto de ' + visor.nombre}>
+          <button
+            type="button"
+            className="catalogo-visor-cerrar"
+            onClick={(e) => { e.stopPropagation(); setVisor(null); }}
+            aria-label="Cerrar"
+          >
+            ✕
+          </button>
+          <div className="catalogo-visor-contenido" onClick={(e) => e.stopPropagation()}>
+            <img
+              src={visor.imagenes[visor.indice].url}
+              alt={visor.nombre}
+              className="catalogo-visor-img"
+            />
+            <div className="catalogo-visor-pie">
+              <strong>{visor.nombre}</strong>
+              {visor.imagenes.length > 1 && (
+                <span>{visor.indice + 1} / {visor.imagenes.length}</span>
+              )}
+            </div>
+            {visor.imagenes.length > 1 && (
+              <>
+                <button type="button" className="catalogo-visor-nav prev" onClick={() => moverVisor(-1)} aria-label="Anterior">‹</button>
+                <button type="button" className="catalogo-visor-nav next" onClick={() => moverVisor(1)} aria-label="Siguiente">›</button>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {modalAbierto && (
