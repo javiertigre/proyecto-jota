@@ -381,11 +381,6 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
               {productos.length > 0 ? `${productos.length} producto${productos.length === 1 ? '' : 's'} disponible${productos.length === 1 ? '' : 's'}` : 'Muy pronto nuevos detalles'}
             </span>
           </div>
-          {esAdmin && (
-            <button type="button" className="catalogo-btn-nuevo catalogo-btn-nuevo-sm" onClick={abrirNuevo}>
-              ＋ Agregar producto
-            </button>
-          )}
         </div>
       )}
 
