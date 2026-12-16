@@ -880,11 +880,13 @@ app.post('/api/solicitudes/:producto_id/entregar', requireAuth, async (req, res)
 
 // ---------- Reporte de ventas por fechas (todos los fardos) ----------
 app.get('/api/reportes/ventas', requireAuth, async (req, res) => {
-  const { desde, hasta } = req.query;
+  const { desde, hasta, estado } = req.query;
   const d = desde ? String(desde).trim() : '';
   const h = hasta ? String(hasta).trim() : (d || '');
+  const estadoFiltro = estado ? String(estado).trim() : '';
   if (!d) return res.json({ items: [], total_deposito: 0, total_venta: 0 });
   let q = supabase.from('ventas').select('*').gte('fecha_venta', d).lte('fecha_venta', h || d);
+  if (estadoFiltro && estadoFiltro !== 'T') q = q.eq('estado', estadoFiltro);
   const { data: ventas, error: vErr } = await q.order('fecha_venta').limit(1000);
   if (vErr) return res.status(500).json({ error: vErr.message, items: [] });
   if (!ventas || !ventas.length) return res.json({ items: [], total_deposito: 0, total_venta: 0 });

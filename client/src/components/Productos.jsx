@@ -16,7 +16,7 @@ function nombreDesdeArchivo(file) {
   return String(file && file.name ? file.name : 'archivo');
 }
 
-export default function Productos({ esAdmin = false, avisar }) {
+export default function Productos({ esAdmin = false, avisar, modoPublico = false }) {
   const [productos, setProductos] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [modalAbierto, setModalAbierto] = useState(false);
@@ -127,8 +127,8 @@ export default function Productos({ esAdmin = false, avisar }) {
     setMediaExistente((prev) => prev.filter((m) => String(m.id) !== String(id)));
   };
 
-  const guardar = async (e) => {
-    e.preventDefault();
+  const guardar = async (e, seguir = false) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (!form.nombre.trim()) {
       avisar('error', 'Escribe el nombre del producto.');
       return;
@@ -158,12 +158,18 @@ export default function Productos({ esAdmin = false, avisar }) {
         await api.postForm('/api/catalogo', fd);
         avisar('exito', 'Producto agregado al catálogo.');
       }
-      setModalAbierto(false);
       setForm(formVacio);
       setEditId(null);
       setMediaExistente([]);
       setArchivosNuevos([]);
-      await cargar();
+      if (seguir && !editId) {
+        // Mantiene la ventana abierta para registrar otro producto de inmediato.
+        await cargar();
+        avisar('exito', 'Producto agregado. Puedes subir otro.');
+      } else {
+        setModalAbierto(false);
+        await cargar();
+      }
     } catch (err) {
       avisar('error', err.message);
     } finally {
@@ -288,26 +294,71 @@ export default function Productos({ esAdmin = false, avisar }) {
 
   return (
     <>
-      <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <h2 style={{ marginBottom: 4 }}>🛍️ Productos</h2>
-            <p className="hint" style={{ margin: 0 }}>
-              Muestra tus productos con fotos y videos. Si un producto tiene varias imágenes o videos, se muestran como carrusel.
-            </p>
+      {modoPublico ? (
+        <section className="catalogo-hero">
+          <div className="catalogo-hero-brillo catalogo-hero-brillo-a" />
+          <div className="catalogo-hero-brillo catalogo-hero-brillo-b" />
+          <div className="catalogo-hero-logo">
+            <img src="/JC.jpeg" alt="Capricornio Detalles · Jota Capri" />
+          </div>
+          <div className="catalogo-hero-txt">
+            <span className="catalogo-etiqueta">✨ Capricornio Detalles</span>
+            <h1>Solicita tu producto al <em>77703484</em></h1>
+            <p className="catalogo-tagline">Tu tienda virtual Capri-Jota</p>
+            <p>Moda, accesorios y detalles que enamoran. Consulta disponibilidad por WhatsApp.</p>
+            {esAdmin && (
+              <span className="catalogo-admin-badge">👑 Sesión de administrador</span>
+            )}
           </div>
           {esAdmin && (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn-secundario" onClick={copiarLinkPublico} style={{ whiteSpace: 'nowrap' }}>
-                🔗 Copiar link del catálogo
+            <div className="catalogo-hero-acciones">
+              <button type="button" className="catalogo-btn-nuevo" onClick={abrirNuevo}>
+                ＋ Subir producto
               </button>
-              <button type="button" className="btn-primary" onClick={abrirNuevo} style={{ whiteSpace: 'nowrap' }}>
-                ＋ Nuevo Producto
+              <button type="button" className="catalogo-btn-link" onClick={copiarLinkPublico}>
+                🔗 Copiar link
               </button>
             </div>
           )}
+        </section>
+      ) : (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ marginBottom: 4 }}>🛍️ Productos</h2>
+              <p className="hint" style={{ margin: 0 }}>
+                Muestra tus productos con fotos y videos. Si un producto tiene varias imágenes o videos, se muestran como carrusel.
+              </p>
+            </div>
+            {esAdmin && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="btn-secundario" onClick={copiarLinkPublico} style={{ whiteSpace: 'nowrap' }}>
+                  🔗 Copiar link del catálogo
+                </button>
+                <button type="button" className="btn-primary" onClick={abrirNuevo} style={{ whiteSpace: 'nowrap' }}>
+                  ＋ Nuevo Producto
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
+
+      {modoPublico && (
+        <div className="catalogo-barra">
+          <div>
+            <strong className="catalogo-barra-titulo">🛍️ Nuestros productos</strong>
+            <span className="catalogo-barra-sub">
+              {productos.length > 0 ? `${productos.length} producto${productos.length === 1 ? '' : 's'} disponible${productos.length === 1 ? '' : 's'}` : 'Muy pronto nuevos detalles'}
+            </span>
+          </div>
+          {esAdmin && (
+            <button type="button" className="catalogo-btn-nuevo catalogo-btn-nuevo-sm" onClick={abrirNuevo}>
+              ＋ Agregar producto
+            </button>
+          )}
+        </div>
+      )}
 
       {cargando ? (
         <div className="card"><p className="empty">Cargando productos...</p></div>
@@ -319,14 +370,7 @@ export default function Productos({ esAdmin = false, avisar }) {
           </p>
         </div>
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-            gap: 18,
-            marginBottom: 24
-          }}
-        >
+        <div className="catalogo-grid">
           {productos.map((p) => {
             const media = Array.isArray(p.media) ? p.media : [];
             const total = media.length;
@@ -341,19 +385,8 @@ export default function Productos({ esAdmin = false, avisar }) {
               : '16 / 9';
 
             return (
-              <div
-                key={p.id}
-                style={{
-                  background: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 12,
-                  overflow: 'hidden',
-                  boxShadow: '0 2px 8px rgba(15,23,42,0.06)',
-                  display: 'flex',
-                  flexDirection: 'column'
-                }}
-              >
-                <div style={{ position: 'relative', background: '#0f172a', width: '100%', aspectRatio: proporcion, overflow: 'hidden' }}>
+              <article key={p.id} className="catalogo-card">
+                <div className="catalogo-media" style={{ aspectRatio: proporcion }}>
                   {actual ? (
                     actual.tipo === 'video' ? (
                       <video
@@ -364,7 +397,7 @@ export default function Productos({ esAdmin = false, avisar }) {
                         autoPlay
                         muted
                         onEnded={() => moverCarrusel(p.id, total, 1)}
-                        style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+                        className="catalogo-media-el"
                       />
                     ) : (
                       <img
@@ -372,28 +405,20 @@ export default function Productos({ esAdmin = false, avisar }) {
                         src={actual.url}
                         alt={p.nombre}
                         onLoad={(e) => registrarMedida(actual.id, e.currentTarget)}
+                        className="catalogo-media-el"
+                        loading="lazy"
                         style={esRetrato && medida ? {
                           position: 'absolute',
                           top: '50%',
                           left: '50%',
                           width: `${(medida.w / medida.h) * 100}%`,
                           height: `${(medida.h / medida.w) * 100}%`,
-                          transform: 'translate(-50%, -50%) rotate(90deg)',
-                          objectFit: 'contain',
-                          display: 'block'
-                        } : {
-                          width: '100%',
-                          height: '100%',
-                          objectFit: 'contain',
-                          display: 'block'
-                        }}
-                        loading="lazy"
+                          transform: 'translate(-50%, -50%) rotate(90deg)'
+                        } : undefined}
                       />
                     )
                   ) : (
-                    <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 14 }}>
-                      Sin imágenes
-                    </div>
+                    <div className="catalogo-sin-imagen">Sin imágenes</div>
                   )}
 
                   {total > 1 && (
@@ -402,12 +427,7 @@ export default function Productos({ esAdmin = false, avisar }) {
                         type="button"
                         onClick={() => moverCarrusel(p.id, total, -1)}
                         aria-label="Anterior"
-                        style={{
-                          position: 'absolute', top: '50%', left: 8, transform: 'translateY(-50%)',
-                          width: 34, height: 34, borderRadius: '50%', border: 'none',
-                          background: 'rgba(15,23,42,0.6)', color: '#fff', fontSize: 20,
-                          cursor: 'pointer', lineHeight: 1
-                        }}
+                        className="catalogo-nav catalogo-nav-prev"
                       >
                         ‹
                       </button>
@@ -415,54 +435,38 @@ export default function Productos({ esAdmin = false, avisar }) {
                         type="button"
                         onClick={() => moverCarrusel(p.id, total, 1)}
                         aria-label="Siguiente"
-                        style={{
-                          position: 'absolute', top: '50%', right: 8, transform: 'translateY(-50%)',
-                          width: 34, height: 34, borderRadius: '50%', border: 'none',
-                          background: 'rgba(15,23,42,0.6)', color: '#fff', fontSize: 20,
-                          cursor: 'pointer', lineHeight: 1
-                        }}
+                        className="catalogo-nav catalogo-nav-next"
                       >
                         ›
                       </button>
-                      <div style={{
-                        position: 'absolute', bottom: 8, right: 10,
-                        background: 'rgba(15,23,42,0.7)', color: '#fff',
-                        fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 10
-                      }}>
-                        {idx + 1}/{total}
-                      </div>
+                      <div className="catalogo-contador">{idx + 1}/{total}</div>
                     </>
                   )}
                 </div>
 
                 {total > 1 && (
-                  <div style={{ display: 'flex', justifyContent: 'center', gap: 5, padding: '8px 8px 0', flexWrap: 'wrap' }}>
+                  <div className="catalogo-puntos">
                     {media.map((mt, i) => (
                       <button
                         key={mt.id || i}
                         type="button"
                         onClick={() => irCarrusel(p.id, i)}
                         aria-label={`Ver ${i + 1}`}
-                        style={{
-                          width: 9, height: 9, borderRadius: '50%', padding: 0, border: 'none', cursor: 'pointer',
-                          background: i === idx ? '#2563eb' : '#cbd5e1'
-                        }}
+                        className={'catalogo-punto' + (i === idx ? ' activo' : '')}
                       />
                     ))}
                   </div>
                 )}
 
-                <div style={{ padding: '12px 14px 14px', display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                  <h3 style={{ margin: 0, fontSize: 16, color: '#0f172a' }}>{p.nombre || 'Producto'}</h3>
+                <div className="catalogo-info">
+                  <h3>{p.nombre || 'Producto'}</h3>
                   {p.descripcion ? (
-                    <p style={{ margin: 0, fontSize: 13, color: '#475569', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
-                      {p.descripcion}
-                    </p>
+                    <p className="catalogo-desc">{p.descripcion}</p>
                   ) : (
-                    <p style={{ margin: 0, fontSize: 13, color: '#94a3b8' }}>Sin descripción.</p>
+                    <p className="catalogo-desc vacia">Sin descripción.</p>
                   )}
 
-                  <div style={{ marginTop: 'auto', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="catalogo-card-acciones">
                     <button
                       type="button"
                       className="btn-whatsapp-producto"
@@ -473,22 +477,28 @@ export default function Productos({ esAdmin = false, avisar }) {
                       {consultandoId === p.id ? '⏳ Preparando...' : '📲 Preguntar si está disponible'}
                     </button>
                     {esAdmin && (
-                      <div style={{ display: 'flex', gap: 8 }}>
+                      <div className="catalogo-admin-acciones">
                         <button type="button" className="btn-edit" onClick={() => abrirEditar(p)}>Editar</button>
                         <button type="button" className="btn-del" onClick={() => eliminar(p)}>Eliminar</button>
                       </div>
                     )}
                   </div>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
+      {modoPublico && esAdmin && (
+        <button type="button" className="catalogo-fab" onClick={abrirNuevo} aria-label="Subir producto">
+          ＋
+        </button>
+      )}
+
       {modalAbierto && (
         <div className="modal-fondo" onClick={cerrarModal}>
-          <div className="modal-entrega" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 620 }}>
+          <div className="modal-entrega catalogo-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-entrega-cabecera">
               <div>
                 <h2>{editId ? '✏️ Editar Producto' : '＋ Nuevo Producto'}</h2>
@@ -536,7 +546,7 @@ export default function Productos({ esAdmin = false, avisar }) {
                     accept="image/*,video/*"
                     multiple
                     onChange={agregarArchivos}
-                    style={{ fontSize: 13 }}
+                    className="catalogo-input-file"
                   />
                   <small className="hint" style={{ display: 'block', marginTop: 4 }}>
                     Puedes seleccionar varias imágenes y videos. Si agregas más de uno, se mostrarán como carrusel.
@@ -563,7 +573,7 @@ export default function Productos({ esAdmin = false, avisar }) {
                             style={{
                               position: 'absolute', top: 2, right: 2, width: 20, height: 20, borderRadius: '50%',
                               border: 'none', background: 'rgba(220,38,38,0.92)', color: '#fff', cursor: 'pointer',
-                              fontSize: 12, lineHeight: 1, padding: 0
+                              fontSize: 12, lineHeight: 1, padding: 0, minHeight: 0
                             }}
                           >
                             ✕
@@ -582,7 +592,7 @@ export default function Productos({ esAdmin = false, avisar }) {
                             style={{
                               position: 'absolute', top: 2, right: 2, width: 20, height: 20, borderRadius: '50%',
                               border: 'none', background: 'rgba(220,38,38,0.92)', color: '#fff', cursor: 'pointer',
-                              fontSize: 12, lineHeight: 1, padding: 0
+                              fontSize: 12, lineHeight: 1, padding: 0, minHeight: 0
                             }}
                           >
                             ✕
@@ -593,11 +603,21 @@ export default function Productos({ esAdmin = false, avisar }) {
                   </div>
                 )}
 
-                <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                <div className="catalogo-modal-acciones">
                   <button type="button" className="btn-secundario" onClick={cerrarModal} disabled={guardando}>
                     ✕ Cancelar
                   </button>
-                  <button type="submit" className="btn-primary" disabled={guardando} style={{ minWidth: 150 }}>
+                  {!editId && (
+                    <button
+                      type="button"
+                      className="catalogo-btn-otro"
+                      onClick={(e) => guardar(e, true)}
+                      disabled={guardando}
+                    >
+                      {guardando ? 'Guardando...' : '💾 Guardar y subir otro'}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary catalogo-btn-guardar" disabled={guardando}>
                     {guardando ? 'Guardando...' : '💾 Guardar Producto'}
                   </button>
                 </div>

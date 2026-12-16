@@ -48,6 +48,7 @@ export default function App() {
   const [productos, setProductos] = useState([]);
   const [fardoSel, setFardoSel] = useState('');
   const [msg, setMsg] = useState(null);
+  const [esAdminCatalogo, setEsAdminCatalogo] = useState(false);
 
   const avisar = (tipo, texto) => {
     setMsg({ tipo, texto });
@@ -75,6 +76,14 @@ export default function App() {
   useEffect(() => {
     if (esCatalogoPublico()) {
       setCargando(false);
+      // Si hay una sesión de administrador iniciada, habilitar la subida de
+      // productos directamente desde el catálogo público (web y celular).
+      api.get('/api/me')
+        .then((me) => {
+          const rol = obtenerRol(me.user, me.profile);
+          if (rol === 'admin') setEsAdminCatalogo(true);
+        })
+        .catch(() => { /* visitante público: sin sesión */ });
       return;
     }
     api.get('/api/me')
@@ -115,19 +124,15 @@ export default function App() {
 
   if (modoPublico) {
     return (
-      <div className="app">
-        <div className="topbar" style={{ justifyContent: 'center' }}>
-          <div className="brand">
-            <div className="logo" title="JC"><img src="/JC.jpeg" alt="JC" /></div>
-            <div className="brand-name">Capricornio<small>Detalles · JC</small></div>
-          </div>
+      <div className="catalogo-publico">
+        <div className="app catalogo-app">
+          {msg && (
+            <div className="aviso-flotante" role="status" aria-live="polite">
+              <p className={msg.tipo === 'exito' ? 'success' : 'error'}>{msg.texto}</p>
+            </div>
+          )}
+          <Productos esAdmin={esAdminCatalogo} avisar={avisar} modoPublico />
         </div>
-        {msg && (
-          <div className="aviso-flotante" role="status" aria-live="polite">
-            <p className={msg.tipo === 'exito' ? 'success' : 'error'}>{msg.texto}</p>
-          </div>
-        )}
-        <Productos esAdmin={false} avisar={avisar} />
       </div>
     );
   }

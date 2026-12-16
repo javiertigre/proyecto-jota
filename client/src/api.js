@@ -2140,6 +2140,7 @@ async function route(method, rawPath, body) {
   if (method === 'GET' && path === '/api/reportes/pagos') {
     const d = (q.get('desde') || '').trim();
     const h = (q.get('hasta') || '').trim() || d;
+    const estado = (q.get('estado') || '').trim();
     if (!d) return { items: [], total: 0, faltaTabla: false };
     const { data: pagos, error } = await supabase
       .from('pagos_venta').select('*')
@@ -2149,13 +2150,19 @@ async function route(method, rawPath, body) {
       if (esFaltaTabla(error)) return { items: [], total: 0, faltaTabla: true };
       throw new Error(error.message);
     }
-    const lista = pagos || [];
+    let lista = pagos || [];
     if (!lista.length) return { items: [], total: 0, faltaTabla: false };
 
     const ventaIds = [...new Set(lista.map((p) => p.venta_id))];
     const { data: ventas } = await supabase.from('ventas').select('*').in('id', ventaIds);
     const mapaV = {};
     (ventas || []).forEach((v) => { mapaV[v.id] = v; });
+
+    // Si se filtra por estado, solo mostrar abonos de ventas en ese estado (ej. "D" = Deuda).
+    if (estado && estado !== 'T') {
+      lista = lista.filter((p) => (mapaV[p.venta_id]?.estado || '') === estado);
+      if (!lista.length) return { items: [], total: 0, faltaTabla: false };
+    }
 
     const prodIds = [...new Set((ventas || []).map((v) => v.producto_id).filter(Boolean))];
     const { data: prods } = prodIds.length
