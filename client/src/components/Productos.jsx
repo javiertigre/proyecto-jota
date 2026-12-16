@@ -48,6 +48,18 @@ function formatearFechaHora(valor) {
   return d.toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+function mesLocal(valor) {
+  return fechaLocalISO(valor).slice(0, 7);
+}
+
+function etiquetaMes(mes) {
+  if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) return String(mes || '');
+  const [anio, numero] = mes.split('-').map(Number);
+  const nombres = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  return (nombres[numero - 1] || '') + ' ' + anio;
+}
+
 export default function Productos({ esAdmin = false, avisar, modoPublico = false }) {
   const [productos, setProductos] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -64,6 +76,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
   const [visitas, setVisitas] = useState([]);
   const [cargandoVisitas, setCargandoVisitas] = useState(false);
   const [errorVisitas, setErrorVisitas] = useState(null);
+  const [mesSeleccionado, setMesSeleccionado] = useState(() => mesLocal());
   // Evita que se acumulen recargas silenciosas si la red está lenta.
   const recargaEnCurso = useRef(false);
 
@@ -133,12 +146,16 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
         visitaRegistradaEnMemoria = true;
         return;
       }
-      sessionStorage.setItem(VISITA_SESION_KEY, '1');
     } catch { /* sin sessionStorage: se registra igual */ }
     visitaRegistradaEnMemoria = true;
-    api.post('/api/visitas', { visitante_id: obtenerVisitanteId() }).catch(() => {
-      // Silencioso: si falta la tabla o falla la red, el catálogo sigue funcionando.
-    });
+    api.post('/api/visitas', { visitante_id: obtenerVisitanteId() })
+      .then(() => {
+        try { sessionStorage.setItem(VISITA_SESION_KEY, '1'); } catch { /* sigue */ }
+      })
+      .catch(() => {
+        // Si falla (red/tabla), se permite reintentar en la próxima carga.
+        visitaRegistradaEnMemoria = false;
+      });
   }, [modoPublico]);
 
   const cargarVisitas = async () => {
@@ -155,20 +172,37 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
   };
 
   useEffect(() => {
-    if (!esAdmin || modoPublico) return;
+    if (!esAdmin) return;
     cargarVisitas();
-  }, [esAdmin, modoPublico]);
+  }, [esAdmin]);
+
+  const mesesDisponibles = useMemo(() => {
+    const set = new Set([mesLocal()]);
+    visitas.forEach((v) => {
+      const m = mesLocal(v && v.created_at);
+      if (m) set.add(m);
+    });
+    return Array.from(set).sort().reverse();
+  }, [visitas]);
+
+  const visitasDelMes = useMemo(
+    () => visitas.filter((v) => mesLocal(v && v.created_at) === mesSeleccionado),
+    [visitas, mesSeleccionado]
+  );
 
   const resumenVisitas = useMemo(() => {
     const hoy = fechaLocalISO();
     const personas = new Set();
     let visitasHoy = 0;
     visitas.forEach((v) => {
-      if (v && v.visitante_id) personas.add(String(v.visitante_id));
-      if (v && fechaLocalISO(v.created_at) === hoy) visitasHoy += 1;
+      if (!v) return;
+      if (fechaLocalISO(v.created_at) === hoy) visitasHoy += 1;
     });
-    return { total: visitas.length, personas: personas.size, hoy: visitasHoy };
-  }, [visitas]);
+    visitasDelMes.forEach((v) => {
+      if (v && v.visitante_id) personas.add(String(v.visitante_id));
+    });
+    return { total: visitasDelMes.length, personas: personas.size, hoy: visitasHoy };
+  }, [visitas, visitasDelMes]);
 
   // Recarga silenciosa: mantiene el catálogo público al día con los cambios
   // hechos desde otros celulares o computadoras, sin mostrar "Cargando...".
@@ -488,18 +522,30 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
         </div>
       )}
 
-      {esAdmin && !modoPublico && (
+      {esAdmin && (
         <div className="card" style={{ marginTop: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div>
               <h3 style={{ margin: 0 }}>👀 Visitas al catálogo</h3>
               <p className="hint" style={{ margin: '4px 0 0' }}>
-                Personas que abrieron el link público de productos. “Personas distintas” cuenta dispositivos/navegadores únicos, sin datos personales.
+                Personas que abrieron el link público de productos. El conteo es por mes y vuelve a empezar en 1 cada mes. “Personas distintas” cuenta dispositivos/navegadores únicos, sin datos personales.
               </p>
             </div>
-            <button type="button" className="btn-secundario" onClick={cargarVisitas} disabled={cargandoVisitas}>
-              {cargandoVisitas ? 'Actualizando...' : '🔄 Actualizar'}
-            </button>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                value={mesSeleccionado}
+                onChange={(e) => setMesSeleccionado(e.target.value)}
+                aria-label="Mes de visitas"
+                style={{ width: 'auto', minWidth: 150, padding: '6px 10px' }}
+              >
+                {mesesDisponibles.map((m) => (
+                  <option key={m} value={m}>{etiquetaMes(m)}</option>
+                ))}
+              </select>
+              <button type="button" className="btn-secundario" onClick={cargarVisitas} disabled={cargandoVisitas}>
+                {cargandoVisitas ? 'Actualizando...' : '🔄 Actualizar'}
+              </button>
+            </div>
           </div>
 
           {errorVisitas ? (
@@ -508,8 +554,8 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
             <>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
                 {[
-                  { etiqueta: 'Visitas totales', valor: resumenVisitas.total, color: '#1d4ed8' },
-                  { etiqueta: 'Personas distintas', valor: resumenVisitas.personas, color: '#047857' },
+                  { etiqueta: 'Visitas de ' + etiquetaMes(mesSeleccionado), valor: resumenVisitas.total, color: '#1d4ed8' },
+                  { etiqueta: 'Personas distintas del mes', valor: resumenVisitas.personas, color: '#047857' },
                   { etiqueta: 'Visitas de hoy', valor: resumenVisitas.hoy, color: '#b45309' }
                 ].map((d) => (
                   <div
@@ -525,13 +571,13 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
                 ))}
               </div>
 
-              {visitas.length > 0 && (
+              {visitasDelMes.length > 0 && (
                 <details style={{ marginTop: 12 }}>
                   <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 13, color: '#334155' }}>
-                    Ver últimas visitas ({Math.min(visitas.length, 50)})
+                    Ver últimas visitas de {etiquetaMes(mesSeleccionado)} ({Math.min(visitasDelMes.length, 50)})
                   </summary>
                   <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: '#475569', maxHeight: 220, overflowY: 'auto' }}>
-                    {visitas.slice(0, 50).map((v) => (
+                    {visitasDelMes.slice(0, 50).map((v) => (
                       <li key={v.id}>{formatearFechaHora(v.created_at)}</li>
                     ))}
                   </ul>
