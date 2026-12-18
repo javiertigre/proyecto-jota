@@ -1,0 +1,875 @@
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { api } from '../api.js';
+import {
+  CLAVE_PENDIENTES_LS,
+  ESTADOS_PENDIENTES,
+  PENDIENTES_INICIALES,
+  UBICACIONES_PENDIENTES,
+  etiquetaEstado
+} from '../data/pendientes.js';
+
+const CLAVE_LS = CLAVE_PENDIENTES_LS;
+
+const normalizar = (s) => String(s || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase();
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+// Acepta fechas ISO (2026-11-12) o dd/mm/yyyy (12/11/2026)
+const parsearFecha = (txt) => {
+  const s = String(txt || '').trim();
+  if (!s) return null;
+  let y, m, d;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    [y, m, d] = s.slice(0, 10).split('-').map(Number);
+  } else {
+    const p = s.split('/').map(Number);
+    if (p.length !== 3 || p.some(Number.isNaN)) return null;
+    [d, m, y] = p;
+  }
+  if (!y || !m || !d) return null;
+  return { y, m, d };
+};
+
+const fechaCorta = (txt) => {
+  const f = parsearFecha(txt);
+  if (!f) return String(txt || '');
+  return `${f.d} ${MESES_CORTOS[f.m - 1] || f.m} ${f.y}`;
+};
+
+const aISO = (txt) => {
+  const f = parsearFecha(txt);
+  if (!f) return '';
+  return `${f.y}-${String(f.m).padStart(2, '0')}-${String(f.d).padStart(2, '0')}`;
+};
+
+const formatoBs = (n) => 'Bs ' + Number(n || 0).toLocaleString('es-BO');
+
+// Convierte el monto del pago en número (acepta 33, "33", "PAGO 100", "pago 140", etc.)
+const montoNumerico = (valor) => {
+  if (typeof valor === 'number') return Number.isFinite(valor) ? valor : 0;
+  const s = String(valor ?? '').replace(',', '.');
+  const m = s.match(/-?\d+(\.\d+)?/);
+  return m ? Number(m[0]) : 0;
+};
+
+const claseUbicacion = (u) => {
+  const n = normalizar(u);
+  if (n.includes('bolsa') && n.includes('amarill')) return 'ub-amarilla';
+  if (n.includes('bolsa') && n.includes('azul')) return 'ub-azul';
+  if (n.includes('maletin')) return 'ub-maletin';
+  if (n.includes('bici')) return 'ub-bici';
+  return 'ub-otro';
+};
+
+const COLOR_DEUDA = { fondo: '#fed7aa', solido: '#ea580c' };      // naranja
+const COLOR_MORADO = { fondo: '#ede9fe', solido: '#7c3aed' };     // línea morada
+const COLOR_VERDE = { fondo: '#dcfce7', solido: '#16a34a' };      // línea verde
+const COLOR_AZUL = { fondo: '#dbeafe', solido: '#2563eb' };       // línea azul
+const COLOR_AMARILLO = { fondo: '#fef9c3', solido: '#eab308' };   // línea amarilla
+
+// Color de la fila de un pendiente:
+// - Estado "Con deuda" (D) => toda la fila naranja.
+// - Según el lugar de entrega: Teleférico Morado (morado), Paquetería El Alto (verde),
+//   Paquetería La Paz (azul), Paquetería Zona Sur (amarillo).
+const colorFilaPendiente = (x, lugares) => {
+  if (String(x.estado || '').toUpperCase() === 'D') return COLOR_DEUDA;
+  const nombre = String(x.lugarEntrega || '').trim();
+  if (!nombre) return null;
+  const l = (x.lugarEntregaId !== undefined && x.lugarEntregaId !== '' && x.lugarEntregaId !== null
+    && (lugares || []).find((y) => String(y.id) === String(x.lugarEntregaId)))
+    || (lugares || []).find((y) => normalizar(y.lugar) === normalizar(nombre));
+  const texto = normalizar([nombre, l?.ciudad, l?.detalle].filter(Boolean).join(' '));
+  if (!texto) return null;
+  if (texto.includes('morado')) return COLOR_MORADO;
+  if (texto.includes('paqueteria')) {
+    if (texto.includes('zona sur')) return COLOR_AMARILLO;
+    if (texto.includes('el alto')) return COLOR_VERDE;
+    if (texto.includes('la paz')) return COLOR_AZUL;
+  }
+  return null;
+};
+
+const completar = (x, i) => ({
+  codigo: '',
+  descripcion: '',
+  detalle: [],
+  fechas: [],
+  movimientos: [],
+  fechaCompra: '',
+  lugarEntrega: '',
+  lugarEntregaId: '',
+  estado: 'P',
+  deuda: null,
+  ...x,
+  id: x.id ?? (i + 1),
+  nro: x.nro ?? x.id ?? (i + 1)
+});
+
+const INICIALES = PENDIENTES_INICIALES.map(completar);
+
+const leerGuardados = () => {
+  try {
+    const raw = localStorage.getItem(CLAVE_LS);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (Array.isArray(data) && data.every((x) => x && typeof x === 'object' && 'nombre' in x)) {
+      return data.map(completar);
+    }
+  } catch { /* datos corruptos: usar los iniciales */ }
+  return null;
+};
+
+const formVacio = {
+  nombre: '',
+  celular: '',
+  ubicacion: 'Bolsa Amarilla',
+  lugarEntrega: '',
+  lugarEntregaId: '',
+  estado: 'P',
+  deuda: '',
+  fechaCompra: '',
+  descripcion: '',
+  movimientos: []
+};
+
+export default function Pendientes({ onCerrar, avisar }) {
+  const [lista, setLista] = useState(() => leerGuardados() || INICIALES);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroUbicacion, setFiltroUbicacion] = useState('');
+  const [soloDeuda, setSoloDeuda] = useState(false);
+  const [vista, setVista] = useState('P');
+  const [mostrarForm, setMostrarForm] = useState(false);
+  const [editId, setEditId] = useState(null);
+  const [form, setForm] = useState(formVacio);
+  const [lugares, setLugares] = useState([]);
+
+  // Lugares de entrega registrados en Configuración → Lugares de Entrega (tabla lugares_entrega).
+  useEffect(() => {
+    let activo = true;
+    api.get('/api/entregas')
+      .then((r) => {
+        if (!activo) return;
+        const vistos = new Set();
+        const opciones = [];
+        (r.entregas || []).forEach((l, idx) => {
+          const nombre = String(l.lugar || '').trim();
+          if (!nombre) return;
+          const clave = l.id !== undefined && l.id !== null ? 'id:' + l.id : 'idx:' + idx;
+          if (vistos.has(clave)) return;
+          vistos.add(clave);
+          opciones.push({
+            id: l.id ?? ('x' + idx),
+            lugar: nombre,
+            ciudad: String(l.ciudad || '').trim(),
+            detalle: String(l.detalle || '').trim()
+          });
+        });
+        opciones.sort((a, b) => a.lugar.localeCompare(b.lugar, 'es') || a.ciudad.localeCompare(b.ciudad, 'es'));
+        setLugares(opciones);
+      })
+      .catch(() => { /* sin lugares registrados: se muestran los ya guardados */ });
+    return () => { activo = false; };
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem(CLAVE_LS, JSON.stringify(lista)); } catch { /* sin almacenamiento */ }
+  }, [lista]);
+
+  useEffect(() => {
+    const cerrarConEsc = (e) => {
+      if (e.key !== 'Escape') return;
+      if (mostrarForm) { cerrarFormulario(); return; }
+      onCerrar();
+    };
+    window.addEventListener('keydown', cerrarConEsc);
+    return () => window.removeEventListener('keydown', cerrarConEsc);
+  }, [onCerrar, mostrarForm]);
+
+  const resumen = useMemo(() => {
+    const pendientesLista = lista.filter((x) => (x.estado || 'P') !== 'E');
+    const conDeuda = pendientesLista.filter((x) => Number(x.deuda) > 0);
+    const totalDeuda = conDeuda.reduce((acc, x) => acc + Number(x.deuda), 0);
+    const ubicaciones = [...new Set(pendientesLista.map((x) => x.ubicacion).filter(Boolean))];
+    const entregados = lista.filter((x) => (x.estado || 'P') === 'E').length;
+    return { total: pendientesLista.length, conDeuda: conDeuda.length, totalDeuda, ubicaciones: ubicaciones.length, entregados };
+  }, [lista]);
+
+  const conteoUbicacion = useMemo(() => {
+    const map = {};
+    lista.forEach((x) => {
+      const u = x.ubicacion || 'Sin ubicación';
+      map[u] = (map[u] || 0) + 1;
+    });
+    return map;
+  }, [lista]);
+
+  const filtrados = useMemo(() => {
+    const q = normalizar(busqueda.trim());
+    return lista.filter((x) => {
+      const entregado = (x.estado || 'P') === 'E';
+      if (vista === 'E' && !entregado) return false;
+      if (vista === 'P' && entregado) return false;
+      if (filtroUbicacion && (x.ubicacion || 'Sin ubicación') !== filtroUbicacion) return false;
+      if (soloDeuda && !(Number(x.deuda) > 0)) return false;
+      if (!q) return true;
+      const texto = normalizar([
+        x.nro, x.nombre, x.celular, x.ubicacion, x.lugarEntrega, x.fechaCompra, x.descripcion,
+        etiquetaEstado(x.estado),
+        ...(x.detalle || []), ...(x.fechas || []),
+        ...(x.movimientos || []).flatMap((m) => [m.valor, m.fecha])
+      ].join(' '));
+      return texto.includes(q);
+    });
+  }, [lista, busqueda, filtroUbicacion, soloDeuda, vista]);
+
+  const modificado = useMemo(
+    () => JSON.stringify(lista) !== JSON.stringify(INICIALES),
+    [lista]
+  );
+
+  const totalPagosForm = useMemo(
+    () => form.movimientos.reduce((acc, m) => acc + montoNumerico(m.valor), 0),
+    [form.movimientos]
+  );
+  const pagosConMonto = useMemo(
+    () => form.movimientos.filter((m) => String(m.valor ?? '').trim() !== '').length,
+    [form.movimientos]
+  );
+
+  const cambiar = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+
+  const abrirNuevo = () => {
+    setEditId(null);
+    setForm(formVacio);
+    setMostrarForm(true);
+  };
+
+  function cerrarFormulario() {
+    setEditId(null);
+    setForm(formVacio);
+    setMostrarForm(false);
+  }
+
+  // Devuelve el lugar de entrega registrado que corresponde a un pendiente.
+  // Primero por id; si es un registro antiguo sin id, por nombre.
+  const buscarIndiceLugar = (x) => {
+    if (x.lugarEntregaId !== undefined && x.lugarEntregaId !== null && x.lugarEntregaId !== '') {
+      const porId = lugares.findIndex((l) => String(l.id) === String(x.lugarEntregaId));
+      if (porId >= 0) return porId;
+    }
+    const nombre = String(x.lugarEntrega || '').trim();
+    if (!nombre) return -1;
+    return lugares.findIndex((l) => normalizar(l.lugar) === normalizar(nombre));
+  };
+
+  const buscarLugar = (x) => {
+    const i = buscarIndiceLugar(x);
+    return i >= 0 ? lugares[i] : null;
+  };
+
+  // Valor del select: posición en la lista de lugares o "texto:..." si el lugar ya no está registrado.
+  const valorLugar = (x) => {
+    const i = buscarIndiceLugar(x);
+    if (i >= 0) return String(i);
+    return x.lugarEntrega ? 'texto:' + x.lugarEntrega : '';
+  };
+
+  const editar = (x) => {
+    setEditId(x.id);
+    setForm({
+      nombre: x.nombre || '',
+      celular: x.celular || '',
+      ubicacion: x.ubicacion || 'Bolsa Amarilla',
+      lugarEntrega: x.lugarEntrega || '',
+      lugarEntregaId: valorLugar(x),
+      estado: x.estado || 'P',
+      deuda: x.deuda === null || x.deuda === undefined ? '' : String(x.deuda),
+      fechaCompra: aISO(x.fechaCompra),
+      descripcion: x.descripcion || '',
+      movimientos: (x.movimientos || []).map((m) => ({
+        valor: String(m.valor ?? ''),
+        fecha: aISO(m.fecha)
+      }))
+    });
+    setMostrarForm(true);
+  };
+
+  const agregarMovimiento = () => {
+    setForm({ ...form, movimientos: [...form.movimientos, { valor: '', fecha: '' }] });
+  };
+
+  const cambiarMovimiento = (idx, campo, valor) => {
+    const movs = form.movimientos.map((m, i) => (i === idx ? { ...m, [campo]: valor } : m));
+    setForm({ ...form, movimientos: movs });
+  };
+
+  const quitarMovimiento = (idx) => {
+    setForm({ ...form, movimientos: form.movimientos.filter((_, i) => i !== idx) });
+  };
+
+  const guardar = (e) => {
+    e.preventDefault();
+    const nombre = form.nombre.trim();
+    if (!nombre) { avisar('error', 'Escribe el nombre del cliente.'); return; }
+
+    const movimientos = [];
+    for (let i = 0; i < form.movimientos.length; i++) {
+      const m = form.movimientos[i];
+      const valorTxt = String(m.valor ?? '').trim();
+      if (!valorTxt && !m.fecha) continue;
+      if (!valorTxt) { avisar('error', `Escribe el monto o detalle del pago ${i + 1}.`); return; }
+      if (!m.fecha) { avisar('error', `Cada pago debe tener su fecha (pago ${i + 1}).`); return; }
+      const num = Number(valorTxt.replace(',', '.'));
+      movimientos.push({
+        valor: valorTxt !== '' && !Number.isNaN(num) && /^-?\d+([.,]\d+)?$/.test(valorTxt) ? num : valorTxt,
+        fecha: m.fecha
+      });
+    }
+
+    let lugarEntrega = '';
+    let lugarEntregaId = '';
+    if (String(form.lugarEntregaId || '').startsWith('texto:')) {
+      lugarEntrega = String(form.lugarEntregaId).slice(6);
+    } else if (form.lugarEntregaId !== '' && form.lugarEntregaId !== null && form.lugarEntregaId !== undefined) {
+      const l = lugares[Number(form.lugarEntregaId)];
+      if (l) {
+        lugarEntrega = l.lugar;
+        lugarEntregaId = l.id;
+      }
+    }
+
+    const base = {
+      nombre,
+      celular: form.celular.trim(),
+      ubicacion: form.ubicacion,
+      lugarEntrega,
+      lugarEntregaId,
+      estado: form.estado || 'P',
+      deuda: form.deuda === '' ? null : Number(form.deuda),
+      fechaCompra: form.fechaCompra || '',
+      descripcion: form.descripcion.trim(),
+      movimientos
+    };
+
+    if (editId) {
+      setLista(lista.map((x) => (x.id === editId ? { ...x, ...base } : x)));
+      avisar('exito', 'Pendiente actualizado.');
+    } else {
+      const maxId = lista.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+      const nuevo = {
+        id: maxId + 1,
+        nro: maxId + 1,
+        codigo: '',
+        detalle: [],
+        fechas: [],
+        total: null,
+        ...base
+      };
+      setLista([...lista, nuevo]);
+      avisar('exito', 'Pendiente registrado.');
+    }
+    cerrarFormulario();
+  };
+
+  const eliminar = (x) => {
+    if (!window.confirm('¿Eliminar el pendiente de ' + x.nombre + '?')) return;
+    setLista(lista.filter((y) => y.id !== x.id));
+    if (editId === x.id) cerrarFormulario();
+    avisar('exito', 'Pendiente eliminado.');
+  };
+
+  const asignarLugar = (x, valor) => {
+    const v = String(valor ?? '');
+    if (!v) {
+      setLista(lista.map((y) => (y.id === x.id ? { ...y, lugarEntrega: '', lugarEntregaId: '' } : y)));
+      avisar('exito', 'Lugar de entrega quitado.');
+      return;
+    }
+    let lugarEntrega = '';
+    let lugarEntregaId = '';
+    if (v.startsWith('texto:')) {
+      lugarEntrega = v.slice(6);
+    } else {
+      const l = lugares[Number(v)];
+      if (l) {
+        lugarEntrega = l.lugar;
+        lugarEntregaId = l.id;
+      }
+    }
+    if (!lugarEntrega) return;
+    setLista(lista.map((y) => (y.id === x.id ? { ...y, lugarEntrega, lugarEntregaId } : y)));
+    avisar('exito', 'Lugar de entrega actualizado.');
+  };
+
+  const asignarEstado = (x, estado) => {
+    setLista(lista.map((y) => (y.id === x.id ? { ...y, estado } : y)));
+    avisar('exito', 'Estado actualizado: ' + etiquetaEstado(estado) + '.');
+  };
+
+  const restaurar = () => {
+    if (!window.confirm('¿Restaurar la lista original de PENDIENTES.xlsx? Se perderán los cambios guardados.')) return;
+    setLista(INICIALES);
+    cerrarFormulario();
+    avisar('exito', 'Lista original restaurada.');
+  };
+
+  const ubicacionesFiltro = ['Bolsa Amarilla', 'Bolsa Azul', 'Maletín', 'Bici Morado', ...UBICACIONES_PENDIENTES]
+    .filter((u, i, arr) => arr.indexOf(u) === i && conteoUbicacion[u]);
+
+  return (
+    <div className="modal-fondo" onClick={onCerrar}>
+      <div className="modal-entrega modal-pendientes" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-entrega-cabecera">
+          <div>
+            <h2>📌 Pendientes</h2>
+            <p className="sub">Clientes con entregas pendientes · {resumen.total} registrados</p>
+          </div>
+          <button type="button" className="modal-entrega-cerrar" onClick={onCerrar} title="Cerrar ventana">✕</button>
+        </div>
+
+        <div className="modal-entrega-cuerpo pendientes-cuerpo">
+          <div className="pend-resumen">
+            <div className="pend-resumen-item">
+              <span>Total pendientes</span>
+              <strong>{resumen.total}</strong>
+            </div>
+            <div className="pend-resumen-item pend-resumen-deuda">
+              <span>Clientes con deuda</span>
+              <strong>{resumen.conDeuda}</strong>
+            </div>
+            <div className="pend-resumen-item pend-resumen-deuda">
+              <span>Deuda total</span>
+              <strong>{formatoBs(resumen.totalDeuda)}</strong>
+            </div>
+            <div className="pend-resumen-item">
+              <span>Ubicaciones</span>
+              <strong>{resumen.ubicaciones}</strong>
+            </div>
+          </div>
+
+          <div className="pend-barra">
+            <input
+              type="search"
+              className="pend-buscar"
+              placeholder="🔍 Buscar por nombre, celular, lugar de entrega, ubicación..."
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn-pend-nuevo"
+              onClick={() => {
+                if (mostrarForm) cerrarFormulario();
+                else abrirNuevo();
+              }}
+            >
+              {mostrarForm ? '✕ Cancelar' : '➕ Registrar pendiente'}
+            </button>
+          </div>
+
+          {mostrarForm && (
+            <form className="pend-form" onSubmit={guardar}>
+              <div className="pend-form-titulo full">
+                {editId ? '✏️ Editando pendiente' : '➕ Nuevo pendiente'}
+              </div>
+              <div>
+                <label>Nombre del cliente *</label>
+                <input name="nombre" value={form.nombre} onChange={cambiar} placeholder="Ej: Juana Perez" required />
+              </div>
+              <div>
+                <label>Celular</label>
+                <input name="celular" value={form.celular} onChange={cambiar} placeholder="Ej: 71234567" inputMode="numeric" />
+              </div>
+              <div>
+                <label>Ubicación</label>
+                <select name="ubicacion" value={form.ubicacion} onChange={cambiar}>
+                  {UBICACIONES_PENDIENTES.map((u) => <option key={u} value={u}>{u}</option>)}
+                </select>
+              </div>
+              <div>
+                <label>Estado</label>
+                <select name="estado" value={form.estado} onChange={cambiar}>
+                  {ESTADOS_PENDIENTES.map((e) => (
+                    <option key={e.valor} value={e.valor}>{e.etiqueta}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label>Deuda (Bs)</label>
+                <input name="deuda" type="number" min="0" step="0.01" value={form.deuda} onChange={cambiar} placeholder="Opcional" />
+              </div>
+              <div>
+                <label>Lugar de entrega</label>
+                <select
+                  name="lugarEntregaId"
+                  value={form.lugarEntregaId}
+                  onChange={(e) => setForm({ ...form, lugarEntregaId: e.target.value })}
+                >
+                  <option value="">— Seleccionar lugar —</option>
+                  {lugares.map((l, i) => (
+                    <option key={l.id ?? i} value={String(i)}>
+                      {l.lugar}{l.ciudad ? ' — ' + l.ciudad : ''}
+                    </option>
+                  ))}
+                  {String(form.lugarEntregaId).startsWith('texto:') && (
+                    <option value={form.lugarEntregaId}>{String(form.lugarEntregaId).slice(6)}</option>
+                  )}
+                </select>
+                {lugares.length === 0 && (
+                  <small className="hint">No hay lugares registrados. Créalos en Configuración → Lugares de Entrega.</small>
+                )}
+              </div>
+              <div>
+                <label>Fecha de compra / pago</label>
+                <input name="fechaCompra" type="date" value={form.fechaCompra} onChange={cambiar} />
+              </div>
+              <div className="full">
+                <label>Descripción / observación</label>
+                <input name="descripcion" value={form.descripcion} onChange={cambiar} placeholder="Ej: Regalo, Cochabamba, pago pendiente..." />
+              </div>
+
+              <div className="full pend-pagos">
+                <div className="pend-pagos-cabecera">
+                  <label>💵 Pagos / movimientos (cada pago debe tener su fecha)</label>
+                  <button type="button" className="btn-pend-add-pago" onClick={agregarMovimiento}>
+                    ➕ Agregar pago
+                  </button>
+                </div>
+                <div className="pend-total-pagos">
+                  <span>Total de pagos ({pagosConMonto})</span>
+                  <strong>{formatoBs(totalPagosForm)}</strong>
+                </div>
+                {form.movimientos.length === 0 && (
+                  <p className="hint" style={{ margin: 0 }}>Sin pagos registrados. Usa “Agregar pago” para registrar montos con su fecha.</p>
+                )}
+                {form.movimientos.map((m, idx) => (
+                  <div className="pend-pago-fila" key={idx}>
+                    <input
+                      value={m.valor}
+                      onChange={(e) => cambiarMovimiento(idx, 'valor', e.target.value)}
+                      placeholder="Monto o detalle (Ej: 33 o PAGO 100)"
+                    />
+                    <input
+                      type="date"
+                      value={m.fecha}
+                      onChange={(e) => cambiarMovimiento(idx, 'fecha', e.target.value)}
+                      title="Fecha del pago"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="btn-pend-quitar-pago"
+                      onClick={() => quitarMovimiento(idx)}
+                      title="Quitar pago"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="full pend-form-acciones">
+                <button type="button" className="btn-cancelar" onClick={cerrarFormulario}>Cancelar</button>
+                <button type="submit" className="btn-pend-guardar">
+                  {editId ? '💾 Guardar cambios' : '💾 Guardar pendiente'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="pend-vistas">
+            <button
+              type="button"
+              className={'pend-vista' + (vista === 'P' ? ' activa' : '')}
+              onClick={() => setVista('P')}
+            >
+              📋 Pendientes ({resumen.total})
+            </button>
+            <button
+              type="button"
+              className={'pend-vista' + (vista === 'E' ? ' activa' : '')}
+              onClick={() => setVista('E')}
+            >
+              ✅ Entregados ({resumen.entregados})
+            </button>
+          </div>
+
+          <div className="pend-chips">
+            <button
+              type="button"
+              className={'pend-chip' + (filtroUbicacion === '' && !soloDeuda ? ' activo' : '')}
+              onClick={() => { setFiltroUbicacion(''); setSoloDeuda(false); }}
+            >
+              Todas ({resumen.total})
+            </button>
+            {ubicacionesFiltro.map((u) => (
+              <button
+                key={u}
+                type="button"
+                className={'pend-chip' + (filtroUbicacion === u ? ' activo' : '')}
+                onClick={() => setFiltroUbicacion(filtroUbicacion === u ? '' : u)}
+              >
+                {u} ({conteoUbicacion[u]})
+              </button>
+            ))}
+            <button
+              type="button"
+              className={'pend-chip pend-chip-deuda' + (soloDeuda ? ' activo' : '')}
+              onClick={() => setSoloDeuda(!soloDeuda)}
+            >
+              💰 Solo con deuda ({resumen.conDeuda})
+            </button>
+          </div>
+
+          <div className="pend-leyenda-colores">
+            <span><i style={{ background: '#ea580c' }} />Con deuda (fila naranja)</span>
+            <span><i style={{ background: '#7c3aed' }} />Teleférico Morado</span>
+            <span><i style={{ background: '#16a34a' }} />Paquetería El Alto</span>
+            <span><i style={{ background: '#2563eb' }} />Paquetería La Paz</span>
+            <span><i style={{ background: '#eab308' }} />Paquetería Zona Sur</span>
+          </div>
+
+          {filtrados.length === 0 ? (
+            <p className="empty">
+              {vista === 'E'
+                ? 'Aún no hay pendientes entregados.'
+                : 'No hay pendientes que coincidan con la búsqueda.'}
+            </p>
+          ) : (
+            <div className="pend-tabla-wrap">
+              <table className="pend-tabla">
+                <thead>
+                  <tr>
+                    <th>N°</th>
+                    <th>Cliente</th>
+                    <th>Ubicación</th>
+                    <th>Deuda / Monto</th>
+                    <th>Lugar de entrega</th>
+                    <th>Estado</th>
+                    <th>Fecha compra / pago</th>
+                    <th>Descripción / detalle</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtrados.flatMap((x) => {
+                    const cel = String(x.celular || '').replace(/\D/g, '');
+                    // Ordena los pagos: primero los que no tienen fecha, luego por fecha ascendente.
+                    const movs = (x.movimientos || [])
+                      .map((m, i) => ({ ...m, _orden: i }))
+                      .sort((a, b) => {
+                        const fa = parsearFecha(a.fecha);
+                        const fb = parsearFecha(b.fecha);
+                        if (!fa && !fb) return a._orden - b._orden;
+                        if (!fa) return -1;
+                        if (!fb) return 1;
+                        const da = `${fa.y}${String(fa.m).padStart(2, '0')}${String(fa.d).padStart(2, '0')}`;
+                        const db = `${fb.y}${String(fb.m).padStart(2, '0')}${String(fb.d).padStart(2, '0')}`;
+                        return da.localeCompare(db) || a._orden - b._orden;
+                      });
+                    const tieneMovs = movs.length > 0;
+                    const tieneDetalle = (x.detalle && x.detalle.length) || (x.fechas && x.fechas.length);
+                    const colorFila = colorFilaPendiente(x, lugares);
+                    const claseColor = colorFila ? ' con-color' : '';
+                    const estiloColor = colorFila
+                      ? { '--fila-fondo': colorFila.fondo, '--fila-linea': colorFila.solido }
+                      : undefined;
+                    const estiloLinea = colorFila
+                      ? { borderLeft: '5px solid ' + colorFila.solido }
+                      : undefined;
+
+                    const celdaCliente = (
+                      <>
+                        <strong className="pend-nombre">{x.nombre}</strong>
+                        {cel && (
+                          <div className="pend-cel">
+                            {cel.length >= 8 ? (
+                              <a href={`https://wa.me/591${cel}`} target="_blank" rel="noreferrer" title="Abrir WhatsApp">
+                                📱 {x.celular}
+                              </a>
+                            ) : (
+                              <span>📱 {x.celular}</span>
+                            )}
+                          </div>
+                        )}
+                        {tieneMovs && (
+                          <div className="pend-total-cliente">
+                            {Number(x.deuda) > 0
+                              ? <>Deuda total: {formatoBs(x.deuda)}</>
+                              : 'Sin deuda'}
+                          </div>
+                        )}
+                      </>
+                    );
+
+                    const celdaUbicacion = (
+                      <span className={'pend-ubic ' + claseUbicacion(x.ubicacion)}>{x.ubicacion || '—'}</span>
+                    );
+
+                    // El value de cada opción es su posición en la lista cargada de lugares.
+                    const celdaLugar = (
+                      <select
+                        className={'pend-select-lugar' + (x.lugarEntrega ? ' con-lugar' : '')}
+                        value={valorLugar(x)}
+                        onChange={(e) => asignarLugar(x, e.target.value)}
+                        title="Lugar de entrega"
+                      >
+                        <option value="">— Seleccionar —</option>
+                        {lugares.map((l, i) => (
+                          <option key={l.id ?? i} value={String(i)}>
+                            {l.lugar}{l.ciudad ? ' — ' + l.ciudad : ''}
+                          </option>
+                        ))}
+                        {x.lugarEntrega && !buscarLugar(x) && (
+                          <option value={'texto:' + x.lugarEntrega}>{x.lugarEntrega}</option>
+                        )}
+                      </select>
+                    );
+
+                    const celdaEstado = (
+                      <select
+                        className={'pend-select-estado estado-' + normalizar(x.estado || 'P').slice(0, 1)}
+                        value={x.estado || 'P'}
+                        onChange={(e) => asignarEstado(x, e.target.value)}
+                        title="Estado del pendiente"
+                      >
+                        {ESTADOS_PENDIENTES.map((e) => (
+                          <option key={e.valor} value={e.valor}>{e.etiqueta}</option>
+                        ))}
+                      </select>
+                    );
+
+                    const celdaAcciones = (
+                      <div className="pend-acciones-botones">
+                        <button
+                          type="button"
+                          className="btn-pend-editar"
+                          onClick={() => editar(x)}
+                          title="Editar pendiente"
+                        >
+                          ✏️ Editar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-pend-eliminar"
+                          onClick={() => eliminar(x)}
+                          title="Eliminar pendiente"
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                    );
+
+                    const detalleExtra = (
+                      <>
+                        {x.descripcion && <span className="pend-desc">{x.descripcion}</span>}
+                        {tieneDetalle && (
+                          <div className="pend-detalle">
+                            {(x.detalle || []).map((d, i) => (
+                              <span key={i} className="pend-dato">
+                                {typeof d === 'number' ? formatoBs(d) : d}
+                              </span>
+                            ))}
+                            {(x.fechas || []).map((f, i) => (
+                              <span key={'f' + i} className="pend-dato pend-fecha" title={f}>
+                                📅 {fechaCorta(f)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    );
+
+                    // Clientes con pagos/movimientos: una fila por cada monto con su fecha,
+                    // para ver el detalle ordenado en la columna "Fecha compra / pago".
+                    if (tieneMovs) {
+                      return movs.map((m, j) => {
+                        const primera = j === 0;
+                        return (
+                          <Fragment key={x.id + '-m' + j}>
+                            <tr className={'pend-fila-mov' + (primera ? ' pend-fila-inicio' : '') + claseColor} style={estiloColor}>
+                              {primera && (
+                                <td rowSpan={movs.length} data-label="N°" className="pend-nro" style={estiloLinea}>{x.nro}</td>
+                              )}
+                              {primera && (
+                                <td rowSpan={movs.length} data-label="Cliente">{celdaCliente}</td>
+                              )}
+                              {primera && (
+                                <td rowSpan={movs.length} data-label="Ubicación">{celdaUbicacion}</td>
+                              )}
+                              <td data-label="Deuda / Monto" className="pend-deuda pend-monto-mov">
+                                {typeof m.valor === 'number' ? formatoBs(m.valor) : m.valor}
+                              </td>
+                              {primera && (
+                                <td rowSpan={movs.length} data-label="Lugar de entrega">{celdaLugar}</td>
+                              )}
+                              {primera && (
+                                <td rowSpan={movs.length} data-label="Estado">{celdaEstado}</td>
+                              )}
+                              <td data-label="Fecha compra / pago">
+                                {m.fecha
+                                  ? <span className="pend-dato pend-fecha">📅 {fechaCorta(m.fecha)}</span>
+                                  : <span className="pend-dato pend-sin-fecha">Sin fecha</span>}
+                              </td>
+                              <td data-label="Descripción / detalle">
+                                {primera ? detalleExtra : null}
+                              </td>
+                              {primera && (
+                                <td rowSpan={movs.length} data-label="Acciones" className="pend-acciones">
+                                  {celdaAcciones}
+                                </td>
+                              )}
+                            </tr>
+                          </Fragment>
+                        );
+                      });
+                    }
+
+                    return [
+                      <tr key={x.id} className={claseColor.trim()} style={estiloColor}>
+                        <td data-label="N°" className="pend-nro" style={estiloLinea}>{x.nro}</td>
+                        <td data-label="Cliente">{celdaCliente}</td>
+                        <td data-label="Ubicación">{celdaUbicacion}</td>
+                        <td data-label="Deuda / Monto" className="pend-deuda">
+                          {Number(x.deuda) > 0 ? formatoBs(x.deuda) : <span className="pend-sin-deuda">—</span>}
+                        </td>
+                        <td data-label="Lugar de entrega">{celdaLugar}</td>
+                        <td data-label="Estado">{celdaEstado}</td>
+                        <td data-label="Fecha compra / pago">
+                          {x.fechaCompra
+                            ? <span className="pend-dato pend-fecha">🛒 {fechaCorta(x.fechaCompra)}</span>
+                            : <span className="pend-sin-deuda">—</span>}
+                        </td>
+                        <td data-label="Descripción / detalle">
+                          {(x.descripcion || tieneDetalle) ? detalleExtra : <span className="pend-sin-deuda">—</span>}
+                        </td>
+                        <td data-label="Acciones" className="pend-acciones">
+                          {celdaAcciones}
+                        </td>
+                      </tr>
+                    ];
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="pend-pie">
+            <span>Mostrando {filtrados.length} de {lista.length} pendientes</span>
+            <div className="pend-pie-botones">
+              {modificado && (
+                <button type="button" className="btn-pend-restaurar" onClick={restaurar}>
+                  ↺ Restaurar lista original
+                </button>
+              )}
+              <button type="button" className="btn-cancelar" onClick={onCerrar}>Cerrar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

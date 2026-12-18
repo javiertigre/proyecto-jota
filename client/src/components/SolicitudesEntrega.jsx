@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import html2canvas from 'html2canvas';
 import { api } from '../api.js';
 import Paginacion from './Paginacion.jsx';
+import Pendientes from './Pendientes.jsx';
+import { leerPendientesGuardados } from '../data/pendientes.js';
 
 const POR_PAGINA = 10;
 
@@ -182,6 +184,7 @@ export default function SolicitudesEntrega({ avisar }) {
   const [guardando, setGuardando] = useState(false);
   const [buscandoUbicacion, setBuscandoUbicacion] = useState(false);
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
+  const [mostrarPendientes, setMostrarPendientes] = useState(false);
 
   // Mensaje Capri
   const [mostrarMensaje, setMostrarMensaje] = useState(false);
@@ -662,8 +665,48 @@ export default function SolicitudesEntrega({ avisar }) {
     }
   };
 
+  // Pendientes con lugar de entrega asignado (desde el modal PENDIENTES) para incluirlos en el reporte.
+  const pendientesParaReporte = (tipo) => {
+    const salida = [];
+    leerPendientesGuardados().forEach((p) => {
+      if (String(p.estado || 'P').toUpperCase() === 'E') return;
+      const nombreLugar = String(p.lugarEntrega || '').trim();
+      if (!nombreLugar) return;
+      const l = (p.lugarEntregaId !== undefined && p.lugarEntregaId !== null && p.lugarEntregaId !== ''
+        && lugares.find((x) => String(x.id) === String(p.lugarEntregaId)))
+        || lugares.find((x) => normalizar(x.lugar) === normalizar(nombreLugar));
+      if (!l) return;
+      const txt = normalizar([l.lugar, l.ciudad, l.detalle].filter(Boolean).join(' '));
+      const esLp = txt.includes('la paz') || txt.includes('el alto') || txt.includes('zona sur');
+      if (tipo === 'LP' && !esLp) return;
+      if (tipo === 'INT' && esLp) return;
+      salida.push({
+        cliente_nombre: p.nombre || '',
+        cliente_celular: p.celular || '',
+        lugar_entrega_id: l.id,
+        tipo,
+        destino: tipo === 'INT' ? (p.descripcion || l.ciudad || l.lugar || '—') : '',
+        estado: 'P',
+        observacion: '',
+        esPendienteLista: true,
+        lugarForzado: l
+      });
+    });
+    return salida;
+  };
+
+  const mismoClienteReporte = (a, b) => {
+    const ca = String(a.cliente_celular || '').replace(/\D/g, '');
+    const cb = String(b.cliente_celular || '').replace(/\D/g, '');
+    if (ca.length >= 7 && cb.length >= 7 && ca.slice(-8) === cb.slice(-8)) return true;
+    const na = normalizar(a.cliente_nombre);
+    return !!na && na === normalizar(b.cliente_nombre);
+  };
+
   const imprimirReporte = () => {
-    const datosReporte = filtrados.filter((r) => (r.tipo || 'LP') !== 'INT');
+    const baseReporte = filtrados.filter((r) => (r.tipo || 'LP') !== 'INT');
+    const extras = pendientesParaReporte('LP').filter((p) => !baseReporte.some((r) => mismoClienteReporte(r, p)));
+    const datosReporte = [...baseReporte, ...extras];
     if (!datosReporte.length) {
       avisar('error', 'No hay entregas de La Paz para generar el reporte.');
       return;
@@ -696,7 +739,7 @@ export default function SolicitudesEntrega({ avisar }) {
         : '';
       return `<tr${estiloFila}>
         <td class="col-n"${estiloFila}>${i + 1}</td>
-        <td class="col-cliente"${estiloFila}>${escH(nombreCortoReporte(r.cliente_nombre))}</td>
+        <td class="col-cliente"${estiloFila}>${escH(nombreCortoReporte(r.cliente_nombre))}${r.esPendienteLista ? ' <span style="font-size:9px;color:#b45309;font-weight:800">PEND.</span>' : ''}</td>
         <td class="col-lugar"${estiloFila}${estilo('elalto')}>${ciudad === 'elalto' ? lugar : ''}</td>
         <td class="col-lugar"${estiloFila}${estilo('lapaz')}>${ciudad === 'lapaz' ? lugar : ''}</td>
         ${hayZonaSur ? `<td class="col-lugar"${estiloFila}${estilo('zonasur')}>${ciudad === 'zonasur' ? lugarZonaSur : ''}</td>` : ''}
@@ -900,7 +943,9 @@ export default function SolicitudesEntrega({ avisar }) {
   };
 
   const imprimirReporteInterior = () => {
-    const datosReporte = filtrados.filter((r) => (r.tipo || (r.destino ? 'INT' : 'LP')) === 'INT');
+    const baseReporte = filtrados.filter((r) => (r.tipo || (r.destino ? 'INT' : 'LP')) === 'INT');
+    const extras = pendientesParaReporte('INT').filter((p) => !baseReporte.some((r) => mismoClienteReporte(r, p)));
+    const datosReporte = [...baseReporte, ...extras];
     if (!datosReporte.length) {
       avisar('error', 'No hay entregas al interior para generar el reporte.');
       return;
@@ -912,8 +957,8 @@ export default function SolicitudesEntrega({ avisar }) {
     const filas = datosReporte.map((r) => {
       const deudaFila = esDeuda(r) ? ' style="background:#fed7aa"' : '';
       return `<tr${deudaFila}>
-      <td class="col-cliente"${deudaFila}>${escH(nombreCortoReporte(r.cliente_nombre))}</td>
-      <td class="col-destino"${deudaFila}><strong>${escH(r.destino || '—')}</strong></td>
+      <td class="col-cliente"${deudaFila}>${escH(nombreCortoReporte(r.cliente_nombre))}${r.esPendienteLista ? ' <span style="font-size:9px;color:#b45309;font-weight:800">PEND.</span>' : ''}</td>
+      <td class="col-destino"${deudaFila}><strong>${escH(r.destino || '—')}</strong>${r.esPendienteLista && r.lugarForzado ? `<div style="font-size:10px;font-weight:600;color:#0f766e">${escH(r.lugarForzado.lugar || '')}</div>` : ''}</td>
     </tr>`;
     }).join('');
     const fecha = fechaEnTexto(fechaFiltro || hoyISO());
@@ -1147,6 +1192,17 @@ export default function SolicitudesEntrega({ avisar }) {
             <span className="btn-txt">
               <strong>Mensaje Capri</strong>
               <small>Aviso de agenda por WhatsApp</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="btn-modo-entrega pend-inactivo"
+            onClick={() => setMostrarPendientes(true)}
+          >
+            <span className="btn-ico">📌</span>
+            <span className="btn-txt">
+              <strong>PENDIENTES</strong>
+              <small>Clientes con entregas pendientes y deudas</small>
             </span>
           </button>
         </div>
@@ -1409,6 +1465,10 @@ export default function SolicitudesEntrega({ avisar }) {
             </div>
           </div>
         </div>
+      )}
+
+      {mostrarPendientes && (
+        <Pendientes avisar={avisar} onCerrar={() => setMostrarPendientes(false)} />
       )}
 
       {mostrarMensaje && (
