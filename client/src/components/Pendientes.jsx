@@ -16,6 +16,41 @@ const normalizar = (s) => String(s || '')
   .replace(/[\u0300-\u036f]/g, '')
   .toLowerCase();
 
+const normalizarCelular = (v) => String(v || '').replace(/\D/g, '').slice(-8);
+
+// Números de ticket de una dinámica (acepta listas "1, 2, 3" y rangos "10-15").
+const ticketsDeDinamica = (d) => {
+  if (!d) return [];
+  const salida = [];
+  const agregar = (n) => salida.push(String(n).padStart(3, '0'));
+  if (d.n_ticket && String(d.n_ticket).trim()) {
+    String(d.n_ticket).split(/[,;\s]+/).map((t) => t.trim()).filter(Boolean).forEach((p) => {
+      if (p.includes('-')) {
+        const [a, b] = p.split('-');
+        const ini = parseInt(a, 10);
+        const fin = parseInt(b, 10);
+        if (!Number.isNaN(ini) && !Number.isNaN(fin) && fin >= ini && fin - ini <= 10000) {
+          for (let n = ini; n <= fin; n++) agregar(n);
+          return;
+        }
+      }
+      const num = parseInt(p, 10);
+      salida.push(Number.isNaN(num) ? p : String(num).padStart(3, '0'));
+    });
+    return salida;
+  }
+  const tieneRango = d.numero_desde !== null && d.numero_desde !== undefined && d.numero_desde !== ''
+    && d.numero_hasta !== null && d.numero_hasta !== undefined && d.numero_hasta !== '';
+  if (tieneRango) {
+    const ini = Number(d.numero_desde);
+    const fin = Number(d.numero_hasta);
+    if (!Number.isNaN(ini) && !Number.isNaN(fin) && fin >= ini && fin - ini <= 10000) {
+      for (let n = ini; n <= fin; n++) agregar(n);
+    }
+  }
+  return salida;
+};
+
 const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 // Acepta fechas ISO (2026-11-12) o dd/mm/yyyy (12/11/2026)
@@ -147,6 +182,7 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
   const [form, setForm] = useState(formVacio);
   const [lugares, setLugares] = useState([]);
   const [lugaresListos, setLugaresListos] = useState(false);
+  const [dinamicas, setDinamicas] = useState([]);
   const edicionInicialAbierta = useRef(false);
 
   // Lugares de entrega registrados en Configuración → Lugares de Entrega (tabla lugares_entrega).
@@ -175,6 +211,33 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
         setLugaresListos(true);
       })
       .catch(() => { /* sin lugares registrados: se muestran los ya guardados */ setLugaresListos(true); });
+    return () => { activo = false; };
+  }, []);
+
+  // Dinámicas: se usan para mostrar en "Descripción / detalle" los tickets del cliente
+  // que siguen en estado Pendiente (no entregados).
+  useEffect(() => {
+    let activo = true;
+    const cargarDinamicas = async () => {
+      try {
+        let locales = {};
+        try { locales = JSON.parse(localStorage.getItem('dinamicas_tickets_entregados') || '{}') || {}; } catch { locales = {}; }
+        const sync = await api.post('/api/dinamicas/sync-estados', { locales }).catch(() => null);
+        const r = await api.get('/api/dinamicas');
+        const cloud = { ...(sync?.estados || {}), ...(r.cloudEstados || {}) };
+        const datos = (r.dinamicas || []).map((d) => {
+          const id = String(d.id);
+          const estadoDb = d.ticket_entregado;
+          let estado = 'Pendiente';
+          if (cloud[id]) estado = cloud[id];
+          else if (estadoDb && String(estadoDb).trim()) estado = String(estadoDb).trim();
+          else if (locales[id]) estado = locales[id];
+          return { ...d, ticket_entregado: estado };
+        });
+        if (activo) setDinamicas(datos);
+      } catch { /* si no existe la tabla de dinámicas, no se muestran tickets */ }
+    };
+    cargarDinamicas();
     return () => { activo = false; };
   }, []);
 
@@ -220,6 +283,40 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
     return map;
   }, [lista]);
 
+  // Índice de tickets pendientes de dinámicas por celular y por nombre del cliente.
+  const ticketsPendientesPorCliente = useMemo(() => {
+    const porCelular = new Map();
+    const porNombre = new Map();
+    const sumar = (mapa, clave, tickets) => {
+      if (!clave) return;
+      const actual = mapa.get(clave) || [];
+      mapa.set(clave, [...new Set([...actual, ...tickets])]);
+    };
+    dinamicas.forEach((d) => {
+      if (normalizar(d.ticket_entregado || 'Pendiente').trim() !== 'pendiente') return;
+      const tickets = ticketsDeDinamica(d);
+      if (!tickets.length) return;
+      const cel = normalizarCelular(d.celular_cliente);
+      if (cel.length >= 7) sumar(porCelular, cel, tickets);
+      const nombre = normalizar(d.nombre_completo).trim();
+      if (nombre) sumar(porNombre, nombre, tickets);
+    });
+    return { porCelular, porNombre };
+  }, [dinamicas]);
+
+  const ticketsPendientesDe = (x) => {
+    const salida = [];
+    const cel = normalizarCelular(x.celular);
+    if (cel.length >= 7) {
+      (ticketsPendientesPorCliente.porCelular.get(cel) || []).forEach((t) => salida.push(t));
+    }
+    const nombre = normalizar(x.nombre).trim();
+    if (nombre) {
+      (ticketsPendientesPorCliente.porNombre.get(nombre) || []).forEach((t) => salida.push(t));
+    }
+    return [...new Set(salida)];
+  };
+
   const filtrados = useMemo(() => {
     const q = normalizar(busqueda.trim());
     return lista.filter((x) => {
@@ -233,11 +330,12 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
         x.nro, x.nombre, x.celular, x.ubicacion, x.lugarEntrega, x.fechaCompra, x.descripcion,
         etiquetaEstado(x.estado),
         ...(x.detalle || []), ...(x.fechas || []),
-        ...(x.movimientos || []).flatMap((m) => [m.valor, m.fecha])
+        ...(x.movimientos || []).flatMap((m) => [m.valor, m.fecha]),
+        ...ticketsPendientesDe(x)
       ].join(' '));
       return texto.includes(q);
     });
-  }, [lista, busqueda, filtroUbicacion, soloDeuda, vista]);
+  }, [lista, busqueda, filtroUbicacion, soloDeuda, vista, ticketsPendientesPorCliente]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const modificado = useMemo(
     () => JSON.stringify(lista) !== JSON.stringify(INICIALES),
@@ -686,6 +784,7 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                       });
                     const tieneMovs = movs.length > 0;
                     const tieneDetalle = (x.detalle && x.detalle.length) || (x.fechas && x.fechas.length);
+                    const ticketsDinamica = ticketsPendientesDe(x);
                     const colorFila = colorFilaPendiente(x, lugares);
                     const claseColor = colorFila ? ' con-color' : '';
                     const estiloColor = colorFila
@@ -792,6 +891,16 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                                 📅 {fechaCorta(f)}
                               </span>
                             ))}
+                          </div>
+                        )}
+                        {ticketsDinamica.length > 0 && (
+                          <div className="pend-detalle pend-tickets">
+                            <span
+                              className="pend-dato pend-ticket"
+                              title="Tickets de dinámica en estado Pendiente (sin entregar)"
+                            >
+                              🎟️ Tickets pendientes: {ticketsDinamica.join(', ')}
+                            </span>
                           </div>
                         )}
                       </>
