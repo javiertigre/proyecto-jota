@@ -1,11 +1,12 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import {
   CLAVE_PENDIENTES_LS,
   ESTADOS_PENDIENTES,
   PENDIENTES_INICIALES,
   UBICACIONES_PENDIENTES,
-  etiquetaEstado
+  etiquetaEstado,
+  guardarPendientesGuardados
 } from '../data/pendientes.js';
 
 const CLAVE_LS = CLAVE_PENDIENTES_LS;
@@ -135,7 +136,7 @@ const formVacio = {
   movimientos: []
 };
 
-export default function Pendientes({ onCerrar, avisar }) {
+export default function Pendientes({ onCerrar, avisar, editarId }) {
   const [lista, setLista] = useState(() => leerGuardados() || INICIALES);
   const [busqueda, setBusqueda] = useState('');
   const [filtroUbicacion, setFiltroUbicacion] = useState('');
@@ -145,6 +146,8 @@ export default function Pendientes({ onCerrar, avisar }) {
   const [editId, setEditId] = useState(null);
   const [form, setForm] = useState(formVacio);
   const [lugares, setLugares] = useState([]);
+  const [lugaresListos, setLugaresListos] = useState(false);
+  const edicionInicialAbierta = useRef(false);
 
   // Lugares de entrega registrados en Configuración → Lugares de Entrega (tabla lugares_entrega).
   useEffect(() => {
@@ -169,13 +172,24 @@ export default function Pendientes({ onCerrar, avisar }) {
         });
         opciones.sort((a, b) => a.lugar.localeCompare(b.lugar, 'es') || a.ciudad.localeCompare(b.ciudad, 'es'));
         setLugares(opciones);
+        setLugaresListos(true);
       })
-      .catch(() => { /* sin lugares registrados: se muestran los ya guardados */ });
+      .catch(() => { /* sin lugares registrados: se muestran los ya guardados */ setLugaresListos(true); });
     return () => { activo = false; };
   }, []);
 
+  // Si se abrió el modal desde el listado de entregas para editar un pendiente,
+  // abre su formulario cuando ya están cargados los lugares de entrega.
   useEffect(() => {
-    try { localStorage.setItem(CLAVE_LS, JSON.stringify(lista)); } catch { /* sin almacenamiento */ }
+    if (!editarId || !lugaresListos || edicionInicialAbierta.current) return;
+    edicionInicialAbierta.current = true;
+    const x = lista.find((y) => String(y.id) === String(editarId));
+    if (x) editar(x);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editarId, lugaresListos]);
+
+  useEffect(() => {
+    guardarPendientesGuardados(lista);
   }, [lista]);
 
   useEffect(() => {

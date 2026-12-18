@@ -78,3 +78,23 @@ export function leerPendientesGuardados() {
   } catch { /* ignorar */ }
   return [];
 }
+
+// Guarda la lista de pendientes y avisa a la pantalla de Entregas para que
+// actualice el listado (los pendientes con lugar de entrega se muestran allí).
+export function guardarPendientesGuardados(lista) {
+  try {
+    localStorage.setItem(CLAVE_PENDIENTES_LS, JSON.stringify(lista || []));
+  } catch { /* sin almacenamiento */ }
+  try {
+    window.dispatchEvent(new CustomEvent('jota-pendientes-actualizados'));
+  } catch { /* sin window */ }
+}
+
+// Actualiza un pendiente guardado por id (por ejemplo, al marcarlo como Entregado
+// desde el listado de entregas).
+export function actualizarPendienteGuardado(id, cambios) {
+  const lista = leerPendientesGuardados();
+  const nueva = lista.map((p) => (String(p.id) === String(id) ? { ...p, ...(cambios || {}) } : p));
+  guardarPendientesGuardados(nueva);
+  return nueva;
+}

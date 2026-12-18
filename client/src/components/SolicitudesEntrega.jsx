@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import html2canvas from 'html2canvas';
 import { api } from '../api.js';
 import Paginacion from './Paginacion.jsx';
 import Pendientes from './Pendientes.jsx';
-import { leerPendientesGuardados } from '../data/pendientes.js';
+import { actualizarPendienteGuardado, leerPendientesGuardados } from '../data/pendientes.js';
 
 const POR_PAGINA = 10;
 
@@ -153,6 +153,15 @@ const ESTADO_TEXTO = {
 const textoEstado = (estado) => ESTADO_TEXTO[estado] || ESTADO_TEXTO.P;
 const esDeuda = (r) => !!r && ((r.estado || 'P') === 'D' || !!r.deuda);
 
+// ¿Dos filas corresponden al mismo cliente? (últimos 8 dígitos del celular o nombre normalizado)
+const mismoClienteReporte = (a, b) => {
+  const ca = String(a.cliente_celular || '').replace(/\D/g, '');
+  const cb = String(b.cliente_celular || '').replace(/\D/g, '');
+  if (ca.length >= 7 && cb.length >= 7 && ca.slice(-8) === cb.slice(-8)) return true;
+  const na = normalizar(a.cliente_nombre);
+  return !!na && na === normalizar(b.cliente_nombre);
+};
+
 const formVacio = (tipo = 'LP') => ({
   id: null,
   tipo,
@@ -185,6 +194,19 @@ export default function SolicitudesEntrega({ avisar }) {
   const [buscandoUbicacion, setBuscandoUbicacion] = useState(false);
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
   const [mostrarPendientes, setMostrarPendientes] = useState(false);
+  const [versionPendientes, setVersionPendientes] = useState(0);
+  const [pendienteEditarId, setPendienteEditarId] = useState('');
+
+  // Los pendientes viven en localStorage: refrescamos el listado cuando cambian.
+  useEffect(() => {
+    const refrescar = () => setVersionPendientes((v) => v + 1);
+    window.addEventListener('jota-pendientes-actualizados', refrescar);
+    window.addEventListener('storage', refrescar);
+    return () => {
+      window.removeEventListener('jota-pendientes-actualizados', refrescar);
+      window.removeEventListener('storage', refrescar);
+    };
+  }, []);
 
   // Mensaje Capri
   const [mostrarMensaje, setMostrarMensaje] = useState(false);
@@ -317,8 +339,52 @@ export default function SolicitudesEntrega({ avisar }) {
     return COLOR_SIN_LUGAR;
   };
 
+  // Pendientes con lugar de entrega asignado: se muestran en el listado de entregas
+  // como filas "PEND." (sin crear duplicados si el cliente ya tiene una entrega).
+  const pendientesConLugar = useMemo(() => {
+    const salida = [];
+    leerPendientesGuardados().forEach((p) => {
+      if (String(p.estado || 'P').toUpperCase() === 'E') return;
+      const nombreLugar = String(p.lugarEntrega || '').trim();
+      if (!nombreLugar) return;
+      const l = (p.lugarEntregaId !== undefined && p.lugarEntregaId !== null && p.lugarEntregaId !== ''
+        && lugares.find((x) => String(x.id) === String(p.lugarEntregaId)))
+        || lugares.find((x) => normalizar(x.lugar) === normalizar(nombreLugar));
+      if (!l) return;
+      const txt = normalizar([l.lugar, l.ciudad, l.detalle].filter(Boolean).join(' '));
+      const esLp = txt.includes('la paz') || txt.includes('el alto') || txt.includes('zona sur');
+      const tipo = esLp ? 'LP' : 'INT';
+      salida.push({
+        id: 'pend-' + p.id,
+        esPendienteLista: true,
+        pendienteId: p.id,
+        cliente_nombre: p.nombre || '',
+        cliente_celular: p.celular || '',
+        lugar_entrega_id: l.id,
+        lugar_texto: p.ubicacion || '',
+        tipo,
+        destino: tipo === 'INT' ? (p.descripcion || l.ciudad || l.lugar || '—') : '',
+        fecha_entrega: '',
+        estado: String(p.estado || 'P').toUpperCase() === 'D' ? 'D' : 'P',
+        observacion: p.descripcion || '',
+        lugarForzado: l
+      });
+    });
+    return salida;
+  }, [versionPendientes, lugares]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const registrosListado = useMemo(() => {
+    const extras = [];
+    pendientesConLugar.forEach((p) => {
+      if (extras.some((x) => mismoClienteReporte(x, p))) return;
+      if (registros.some((r) => mismoClienteReporte(r, p))) return;
+      extras.push(p);
+    });
+    return [...extras, ...registros];
+  }, [registros, pendientesConLugar]);
+
   const t = normalizar(busqueda.trim());
-  const filtrados = registros.filter((r) => {
+  const filtrados = registrosListado.filter((r) => {
     if (filtroEstado && r.estado !== filtroEstado) return false;
     if (filtroTipo && (r.tipo || (r.destino ? 'INT' : 'LP')) !== filtroTipo) return false;
     if (!t) return true;
@@ -571,6 +637,18 @@ export default function SolicitudesEntrega({ avisar }) {
     }
   };
 
+  // Fila virtual del listado: es un pendiente con lugar de entrega asignado.
+  const entregarPendiente = (r) => {
+    if (!window.confirm('¿Marcar como ENTREGADO a ' + r.cliente_nombre + '?')) return;
+    actualizarPendienteGuardado(r.pendienteId, { estado: 'E' });
+    avisar('exito', 'Pendiente marcado como entregado. Ahora está en la pestaña Entregados de PENDIENTES.');
+  };
+
+  const editarPendiente = (r) => {
+    setPendienteEditarId(r.pendienteId);
+    setMostrarPendientes(true);
+  };
+
   // ===== Mensaje Capri: aviso de agenda por WhatsApp =====
   useEffect(() => () => {
     if (imagenMensaje?.url) URL.revokeObjectURL(imagenMensaje.url);
@@ -693,14 +771,6 @@ export default function SolicitudesEntrega({ avisar }) {
       });
     });
     return salida;
-  };
-
-  const mismoClienteReporte = (a, b) => {
-    const ca = String(a.cliente_celular || '').replace(/\D/g, '');
-    const cb = String(b.cliente_celular || '').replace(/\D/g, '');
-    if (ca.length >= 7 && cb.length >= 7 && ca.slice(-8) === cb.slice(-8)) return true;
-    const na = normalizar(a.cliente_nombre);
-    return !!na && na === normalizar(b.cliente_nombre);
   };
 
   const imprimirReporte = () => {
@@ -1197,7 +1267,7 @@ export default function SolicitudesEntrega({ avisar }) {
           <button
             type="button"
             className="btn-modo-entrega pend-inactivo"
-            onClick={() => setMostrarPendientes(true)}
+            onClick={() => { setPendienteEditarId(''); setMostrarPendientes(true); }}
           >
             <span className="btn-ico">📌</span>
             <span className="btn-txt">
@@ -1254,7 +1324,7 @@ export default function SolicitudesEntrega({ avisar }) {
             gap: 10
           }}>
             <span style={{ fontSize: 20 }}>👉</span>
-            <span>Selecciona una <strong>fecha de entrega</strong> para ver los filtros y el listado de pedidos.</span>
+            <span>Selecciona una <strong>fecha de entrega</strong> para ver los filtros y el listado de pedidos. Los pendientes con lugar de entrega asignado también aparecen en el listado.</span>
           </div>
         ) : (
           <>
@@ -1468,7 +1538,15 @@ export default function SolicitudesEntrega({ avisar }) {
       )}
 
       {mostrarPendientes && (
-        <Pendientes avisar={avisar} onCerrar={() => setMostrarPendientes(false)} />
+        <Pendientes
+          avisar={avisar}
+          editarId={pendienteEditarId}
+          onCerrar={() => {
+            setMostrarPendientes(false);
+            setPendienteEditarId('');
+            setVersionPendientes((v) => v + 1);
+          }}
+        />
       )}
 
       {mostrarMensaje && (
@@ -1663,10 +1741,19 @@ export default function SolicitudesEntrega({ avisar }) {
                         borderLeft: '5px solid ' + colorFila(r).solido
                       }}
                     >
-                      <td data-label="Fecha">{r.fecha_entrega || '—'}</td>
+                      <td data-label="Fecha">
+                        {r.esPendienteLista
+                          ? (fechaFiltro || r.fecha_entrega || '—')
+                          : (r.fecha_entrega || '—')}
+                      </td>
                       <td data-label="Cliente">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <span>{r.cliente_nombre}</span>
+                          {r.esPendienteLista && (
+                            <span style={{ fontSize: 10, background: '#fef3c7', color: '#b45309', padding: '1px 6px', borderRadius: 4, fontWeight: 700 }}>
+                              PEND.
+                            </span>
+                          )}
                           {(r.tipo === 'INT' || r.destino) && (
                             <span style={{ fontSize: 10, background: '#ccfbf1', color: '#0f766e', padding: '1px 6px', borderRadius: 4, fontWeight: 700 }}>
                               INTERIOR
@@ -1690,11 +1777,22 @@ export default function SolicitudesEntrega({ avisar }) {
                       </td>
                       <td data-label="Observación">{r.observacion || '—'}</td>
                       <td data-label="Acciones" className="actions">
-                        {r.estado !== 'E' && (
-                          <button className="btn-lila" onClick={() => entregar(r)}>Entregar</button>
+                        {r.esPendienteLista ? (
+                          <>
+                            {r.estado !== 'E' && (
+                              <button className="btn-lila" onClick={() => entregarPendiente(r)}>Entregar</button>
+                            )}
+                            <button className="btn-edit" onClick={() => editarPendiente(r)} title="Editar en PENDIENTES">Editar</button>
+                          </>
+                        ) : (
+                          <>
+                            {r.estado !== 'E' && (
+                              <button className="btn-lila" onClick={() => entregar(r)}>Entregar</button>
+                            )}
+                            <button className="btn-edit" onClick={() => editar(r)}>Editar</button>
+                            <button className="btn-del" onClick={() => eliminar(r)}>Eliminar</button>
+                          </>
                         )}
-                        <button className="btn-edit" onClick={() => editar(r)}>Editar</button>
-                        <button className="btn-del" onClick={() => eliminar(r)}>Eliminar</button>
                       </td>
                     </tr>
                   ))}
