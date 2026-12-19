@@ -220,7 +220,7 @@ export default function SolicitudesEntrega({ avisar }) {
       });
     };
     sincronizar();
-    const id = setInterval(sincronizar, 30000);
+    const id = setInterval(sincronizar, 10000);
     const alVolver = () => { if (document.visibilityState === 'visible') sincronizar(); };
     document.addEventListener('visibilitychange', alVolver);
     window.addEventListener('focus', alVolver);
@@ -797,8 +797,18 @@ export default function SolicitudesEntrega({ avisar }) {
     return salida;
   };
 
-  const imprimirReporte = () => {
-    const baseReporte = filtrados.filter((r) => (r.tipo || 'LP') !== 'INT');
+  // Antes de generar un reporte, trae la última versión de la nube para no usar
+  // datos viejos si se cambió algo desde otra computadora o celular.
+  const sincronizarParaReporte = async () => {
+    try {
+      await sincronizarPendientesCloud();
+    } catch { /* el reporte se genera con lo que haya */ }
+    setVersionPendientes((v) => v + 1);
+  };
+
+  const imprimirReporte = async () => {
+    await sincronizarParaReporte();
+    const baseReporte = filtrados.filter((r) => !r.esPendienteLista && (r.tipo || 'LP') !== 'INT');
     const extras = pendientesParaReporte('LP').filter((p) => !baseReporte.some((r) => mismoClienteReporte(r, p)));
     const datosReporte = [...baseReporte, ...extras];
     if (!datosReporte.length) {
@@ -972,8 +982,9 @@ export default function SolicitudesEntrega({ avisar }) {
     });
   };
 
-  const imprimirReporteInterior = () => {
-    const baseReporte = filtrados.filter((r) => (r.tipo || (r.destino ? 'INT' : 'LP')) === 'INT');
+  const imprimirReporteInterior = async () => {
+    await sincronizarParaReporte();
+    const baseReporte = filtrados.filter((r) => !r.esPendienteLista && (r.tipo || (r.destino ? 'INT' : 'LP')) === 'INT');
     const extras = pendientesParaReporte('INT').filter((p) => !baseReporte.some((r) => mismoClienteReporte(r, p)));
     const datosReporte = [...baseReporte, ...extras];
     if (!datosReporte.length) {

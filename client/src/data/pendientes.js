@@ -71,6 +71,8 @@ export const etiquetaEstado = (valor) => {
 export const CLAVE_PENDIENTES_LS = 'jota_pendientes_v3';
 // Clave donde se guarda la fecha/hora del último cambio local (para saber si es más nuevo que la nube).
 export const CLAVE_PENDIENTES_TS = 'jota_pendientes_actualizado_en';
+// Marca si este dispositivo tiene cambios que todavía no llegaron a la nube.
+export const CLAVE_PENDIENTES_SUBIR = 'jota_pendientes_cambios_sin_subir';
 
 // Devuelve la lista de pendientes guardada en el navegador (o [] si no hay / está dañada).
 export function leerPendientesGuardados() {
@@ -91,9 +93,25 @@ export function leerPendientesActualizadoEn() {
   }
 }
 
+export function leerPendientesSinSubir() {
+  try {
+    return localStorage.getItem(CLAVE_PENDIENTES_SUBIR) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function marcarPendientesSinSubir(valor) {
+  try {
+    if (valor) localStorage.setItem(CLAVE_PENDIENTES_SUBIR, '1');
+    else localStorage.removeItem(CLAVE_PENDIENTES_SUBIR);
+  } catch { /* sin almacenamiento */ }
+}
+
 // Guarda la lista de pendientes solo en este dispositivo y avisa a las pantallas.
 export function guardarPendientesLocal(lista, actualizadoEn) {
-  const ts = Number(actualizadoEn) || Date.now();
+  const tieneTs = actualizadoEn !== undefined && actualizadoEn !== null && actualizadoEn !== '';
+  const ts = tieneTs ? (Number(actualizadoEn) || 0) : Date.now();
   try {
     localStorage.setItem(CLAVE_PENDIENTES_LS, JSON.stringify(lista || []));
     localStorage.setItem(CLAVE_PENDIENTES_TS, String(ts));
@@ -122,6 +140,8 @@ export function subirPendientesCloud(lista, actualizadoEn) {
     try {
       await api.put('/api/pendientes', datos);
       subidaFallida = false;
+      // Solo quitar la marca si no quedó otro cambio esperando subir.
+      if (!pendientePorSubir) marcarPendientesSinSubir(false);
       return true;
     } catch (e) {
       subidaFallida = true;
@@ -136,8 +156,10 @@ export function subirPendientesCloud(lista, actualizadoEn) {
 // Avisa a la pantalla de Entregas para que actualice el listado
 // (los pendientes con lugar de entrega se muestran allí).
 export function guardarPendientesGuardados(lista) {
-  const ts = Math.max(Date.now(), leerPendientesActualizadoEn() + 1);
+  // Versión lógica (no depende del reloj de la computadora/celular).
+  const ts = Math.max(leerPendientesActualizadoEn() + 1, 1);
   guardarPendientesLocal(lista, ts);
+  marcarPendientesSinSubir(true);
   subirPendientesCloud(lista, ts);
 }
 
@@ -145,34 +167,38 @@ const contarAsignados = (lista) => (Array.isArray(lista) ? lista : [])
   .filter((p) => String(p && p.lugarEntrega || '').trim()).length;
 
 // Trae los pendientes de la nube. Si aún no existen en la nube, sube la lista local.
-// Si este dispositivo tiene cambios más recientes que la nube, conserva lo local y lo sube.
+// Si este dispositivo tiene cambios sin subir, conserva lo local y lo vuelve a subir.
 // Devuelve { lista, origen: 'nube' | 'local' }.
 export async function sincronizarPendientesCloud(listaLocal) {
   try { await colaSubida; } catch { /* ignorar */ }
   const guardada = leerPendientesGuardados();
   const local = Array.isArray(listaLocal) ? listaLocal : guardada;
   const localTs = leerPendientesActualizadoEn();
+  const sinSubir = leerPendientesSinSubir();
   try {
     const r = await api.get('/api/pendientes');
     const cloud = Array.isArray(r && r.pendientes) ? r.pendientes : null;
     const cloudTs = Number(r && r.actualizadoEn) || 0;
     if (cloud && cloud.length) {
-      const localMasNuevo = local.length && (
-        localTs > cloudTs
-        || (localTs === 0 && cloudTs === 0 && contarAsignados(local) > contarAsignados(cloud))
-      );
+      // Los cambios locales sin subir siempre mandan. Si no hay cambios locales,
+      // la nube manda aunque el reloj de este equipo esté adelantado o atrasado.
+      const legacyLocalMejor = !cloudTs && !localTs && contarAsignados(local) > contarAsignados(cloud);
+      const localMasNuevo = local.length && (sinSubir || legacyLocalMejor);
       if (localMasNuevo) {
-        const ts = Math.max(Date.now(), localTs, cloudTs + 1);
+        const ts = Math.max(cloudTs + 1, localTs + 1, 1);
         guardarPendientesLocal(local, ts);
+        marcarPendientesSinSubir(true);
         subirPendientesCloud(local, ts);
         return { lista: local, origen: 'local' };
       }
       guardarPendientesLocal(cloud, cloudTs);
+      marcarPendientesSinSubir(false);
       return { lista: cloud, origen: 'nube' };
     }
     if (local.length) {
-      const ts = Math.max(Date.now(), localTs);
+      const ts = Math.max(localTs + 1, 1);
       guardarPendientesLocal(local, ts);
+      marcarPendientesSinSubir(true);
       subirPendientesCloud(local, ts);
     }
     return { lista: local, origen: 'local' };

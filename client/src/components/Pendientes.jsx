@@ -217,6 +217,31 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
     return () => { activo = false; };
   }, []);
 
+  // Mientras el modal PENDIENTES está abierto, revisa la nube para reflejar
+  // cambios hechos desde otra computadora o celular.
+  useEffect(() => {
+    if (!nubeLista) return;
+    let activo = true;
+    const sincronizar = async () => {
+      const res = await sincronizarPendientesCloud();
+      if (!activo || !res || res.origen !== 'nube') return;
+      omitirGuardadoRef.current = true;
+      setLista(res.lista.map(completar));
+    };
+    const id = setInterval(sincronizar, 12000);
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') sincronizar();
+    };
+    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener('focus', alVolver);
+    return () => {
+      activo = false;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener('focus', alVolver);
+    };
+  }, [nubeLista]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Lugares de entrega registrados en Configuración → Lugares de Entrega (tabla lugares_entrega).
   useEffect(() => {
     let activo = true;
