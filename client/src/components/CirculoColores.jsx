@@ -1023,7 +1023,7 @@ export default function CirculoColores({
                 />
               </div>
 
-              <div style={{ overflowY: 'auto', flex: 1 }}>
+              <div style={{ overflowY: 'auto', overflowX: 'auto', flex: 1, minWidth: 0 }}>
                 {ticketsFiltrados.length === 0 ? (
                   <p style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '12px', margin: 0 }}>
                     {totalTickets === 0

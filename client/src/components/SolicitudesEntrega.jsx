@@ -1244,16 +1244,16 @@ export default function SolicitudesEntrega({ avisar }) {
           </button>
         </div>
 
-        <div style={{ maxWidth: 420, margin: '10px 0 16px' }}>
+        <div className="fecha-entrega-bloque" style={{ width: '100%', maxWidth: 420, margin: '10px 0 16px' }}>
           <label style={{ display: 'block', fontSize: 14, fontWeight: 800, color: '#0f172a', marginBottom: 6 }}>
             📅 Fecha de entrega
           </label>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="fecha-entrega-fila">
             <input
               type="date"
               value={fechaFiltro}
               onChange={(e) => setFechaFiltro(e.target.value)}
-              style={{ flex: 1, minHeight: 44 }}
+              style={{ minHeight: 44 }}
             />
             <button
               type="button"
