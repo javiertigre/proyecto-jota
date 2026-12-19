@@ -2409,6 +2409,17 @@ async function route(method, rawPath, body) {
   let cachePendientesCloud = null;
   let ultimoFetchPendientes = 0;
 
+  function normalizarPendientesCloud(json) {
+    if (Array.isArray(json)) return { pendientes: json, actualizadoEn: 0 };
+    if (json && Array.isArray(json.pendientes)) {
+      return {
+        pendientes: json.pendientes,
+        actualizadoEn: Number(json.actualizadoEn) || 0
+      };
+    }
+    return null;
+  }
+
   async function obtenerPendientesCloud(forzar = false) {
     const ahora = Date.now();
     if (!forzar && cachePendientesCloud && ahora - ultimoFetchPendientes < 1500) {
@@ -2419,8 +2430,9 @@ async function route(method, rawPath, body) {
       const res = await fetch(publicUrl, { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
-        if (Array.isArray(json)) {
-          cachePendientesCloud = json;
+        const datos = normalizarPendientesCloud(json);
+        if (datos) {
+          cachePendientesCloud = datos;
           ultimoFetchPendientes = ahora;
           return cachePendientesCloud;
         }
@@ -2431,8 +2443,9 @@ async function route(method, rawPath, body) {
       if (!error && data) {
         const texto = await data.text();
         const json = JSON.parse(texto || '[]');
-        if (Array.isArray(json)) {
-          cachePendientesCloud = json;
+        const datos = normalizarPendientesCloud(json);
+        if (datos) {
+          cachePendientesCloud = datos;
           ultimoFetchPendientes = ahora;
           return cachePendientesCloud;
         }
@@ -2443,8 +2456,11 @@ async function route(method, rawPath, body) {
     return cachePendientesCloud;
   }
 
-  async function guardarPendientesCloud(lista) {
-    const datos = Array.isArray(lista) ? lista : [];
+  async function guardarPendientesCloud(lista, actualizadoEn) {
+    const datos = {
+      actualizadoEn: Number(actualizadoEn) || Date.now(),
+      pendientes: Array.isArray(lista) ? lista : []
+    };
     cachePendientesCloud = datos;
     ultimoFetchPendientes = Date.now();
     const blob = new Blob([JSON.stringify(datos)], { type: 'application/json' });
@@ -2458,15 +2474,18 @@ async function route(method, rawPath, body) {
   }
 
   if (method === 'GET' && path === '/api/pendientes') {
-    const pendientes = await obtenerPendientesCloud(true);
-    return { pendientes: Array.isArray(pendientes) ? pendientes : null };
+    const datos = await obtenerPendientesCloud(true);
+    return {
+      pendientes: datos && Array.isArray(datos.pendientes) ? datos.pendientes : null,
+      actualizadoEn: datos ? datos.actualizadoEn : 0
+    };
   }
 
   if ((method === 'PUT' || method === 'POST') && path === '/api/pendientes') {
-    const { pendientes } = body || {};
+    const { pendientes, actualizadoEn } = body || {};
     if (!Array.isArray(pendientes)) throw new Error('Lista de pendientes inválida.');
-    await guardarPendientesCloud(pendientes);
-    return { ok: true, pendientes };
+    await guardarPendientesCloud(pendientes, actualizadoEn);
+    return { ok: true, pendientes, actualizadoEn: Number(actualizadoEn) || Date.now() };
   }
 
   throw new Error('Ruta no soportada: ' + method + ' ' + path);

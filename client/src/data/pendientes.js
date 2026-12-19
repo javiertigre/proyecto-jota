@@ -69,6 +69,8 @@ export const etiquetaEstado = (valor) => {
 
 // Clave de almacenamiento local donde se guardan los pendientes (compartida con el reporte de entregas).
 export const CLAVE_PENDIENTES_LS = 'jota_pendientes_v3';
+// Clave donde se guarda la fecha/hora del último cambio local (para saber si es más nuevo que la nube).
+export const CLAVE_PENDIENTES_TS = 'jota_pendientes_actualizado_en';
 
 // Devuelve la lista de pendientes guardada en el navegador (o [] si no hay / está dañada).
 export function leerPendientesGuardados() {
@@ -81,47 +83,98 @@ export function leerPendientesGuardados() {
   return [];
 }
 
+export function leerPendientesActualizadoEn() {
+  try {
+    return Number(localStorage.getItem(CLAVE_PENDIENTES_TS)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 // Guarda la lista de pendientes solo en este dispositivo y avisa a las pantallas.
-export function guardarPendientesLocal(lista) {
+export function guardarPendientesLocal(lista, actualizadoEn) {
+  const ts = Number(actualizadoEn) || Date.now();
   try {
     localStorage.setItem(CLAVE_PENDIENTES_LS, JSON.stringify(lista || []));
+    localStorage.setItem(CLAVE_PENDIENTES_TS, String(ts));
   } catch { /* sin almacenamiento */ }
   try {
     window.dispatchEvent(new CustomEvent('jota-pendientes-actualizados'));
   } catch { /* sin window */ }
 }
 
+// Cola de subida: evita que dos guardados rápidos se suban en desorden y uno viejo
+// pise al más reciente en la nube. Si llegan varios cambios seguidos, solo sube el último.
+let colaSubida = Promise.resolve();
+let pendientePorSubir = null;
+let subidaFallida = false;
+
 // Sube la lista completa de pendientes a la nube (para compartirla entre dispositivos).
-export async function subirPendientesCloud(lista) {
-  try {
-    await api.put('/api/pendientes', { pendientes: lista || [] });
-    return true;
-  } catch (e) {
-    console.warn('No se pudieron sincronizar los pendientes en la nube:', e && e.message);
-    return false;
-  }
+export function subirPendientesCloud(lista, actualizadoEn) {
+  pendientePorSubir = {
+    pendientes: Array.isArray(lista) ? lista : [],
+    actualizadoEn: Number(actualizadoEn) || Date.now()
+  };
+  colaSubida = colaSubida.then(async () => {
+    const datos = pendientePorSubir;
+    if (!datos) return !subidaFallida;
+    pendientePorSubir = null;
+    try {
+      await api.put('/api/pendientes', datos);
+      subidaFallida = false;
+      return true;
+    } catch (e) {
+      subidaFallida = true;
+      console.warn('No se pudieron sincronizar los pendientes en la nube:', e && e.message);
+      return false;
+    }
+  }).catch(() => false);
+  return colaSubida;
 }
 
 // Guarda la lista de pendientes en el dispositivo y la sincroniza con la nube.
 // Avisa a la pantalla de Entregas para que actualice el listado
 // (los pendientes con lugar de entrega se muestran allí).
 export function guardarPendientesGuardados(lista) {
-  guardarPendientesLocal(lista);
-  subirPendientesCloud(lista);
+  const ts = Math.max(Date.now(), leerPendientesActualizadoEn() + 1);
+  guardarPendientesLocal(lista, ts);
+  subirPendientesCloud(lista, ts);
 }
 
+const contarAsignados = (lista) => (Array.isArray(lista) ? lista : [])
+  .filter((p) => String(p && p.lugarEntrega || '').trim()).length;
+
 // Trae los pendientes de la nube. Si aún no existen en la nube, sube la lista local.
+// Si este dispositivo tiene cambios más recientes que la nube, conserva lo local y lo sube.
 // Devuelve { lista, origen: 'nube' | 'local' }.
 export async function sincronizarPendientesCloud(listaLocal) {
-  const local = Array.isArray(listaLocal) ? listaLocal : leerPendientesGuardados();
+  try { await colaSubida; } catch { /* ignorar */ }
+  const guardada = leerPendientesGuardados();
+  const local = Array.isArray(listaLocal) ? listaLocal : guardada;
+  const localTs = leerPendientesActualizadoEn();
   try {
     const r = await api.get('/api/pendientes');
     const cloud = Array.isArray(r && r.pendientes) ? r.pendientes : null;
+    const cloudTs = Number(r && r.actualizadoEn) || 0;
     if (cloud && cloud.length) {
-      guardarPendientesLocal(cloud);
+      const localMasNuevo = local.length && (
+        localTs > cloudTs
+        || (localTs === 0 && cloudTs === 0 && contarAsignados(local) > contarAsignados(cloud))
+      );
+      if (localMasNuevo) {
+        const ts = Math.max(Date.now(), localTs, cloudTs + 1);
+        guardarPendientesLocal(local, ts);
+        subirPendientesCloud(local, ts);
+        return { lista: local, origen: 'local' };
+      }
+      guardarPendientesLocal(cloud, cloudTs);
       return { lista: cloud, origen: 'nube' };
     }
-    if (local.length) await subirPendientesCloud(local);
+    if (local.length) {
+      const ts = Math.max(Date.now(), localTs);
+      guardarPendientesLocal(local, ts);
+      subirPendientesCloud(local, ts);
+    }
     return { lista: local, origen: 'local' };
   } catch (e) {
     console.warn('No se pudieron leer los pendientes de la nube:', e && e.message);
