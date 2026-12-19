@@ -6,7 +6,8 @@ import {
   PENDIENTES_INICIALES,
   UBICACIONES_PENDIENTES,
   etiquetaEstado,
-  guardarPendientesGuardados
+  guardarPendientesGuardados,
+  sincronizarPendientesCloud
 } from '../data/pendientes.js';
 
 const CLAVE_LS = CLAVE_PENDIENTES_LS;
@@ -197,7 +198,24 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
   const [lugares, setLugares] = useState([]);
   const [lugaresListos, setLugaresListos] = useState(false);
   const [dinamicas, setDinamicas] = useState([]);
+  const [nubeLista, setNubeLista] = useState(false);
+  const omitirGuardadoRef = useRef(false);
   const edicionInicialAbierta = useRef(false);
+
+  // Trae la lista de pendientes desde la nube para que el celular y la web
+  // muestren los mismos clientes, lugares de entrega, pagos y estados.
+  useEffect(() => {
+    let activo = true;
+    sincronizarPendientesCloud().then((res) => {
+      if (!activo) return;
+      if (res && res.origen === 'nube') {
+        omitirGuardadoRef.current = true;
+        setLista(res.lista.map(completar));
+      }
+      setNubeLista(true);
+    });
+    return () => { activo = false; };
+  }, []);
 
   // Lugares de entrega registrados en Configuración → Lugares de Entrega (tabla lugares_entrega).
   useEffect(() => {
@@ -266,8 +284,10 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
   }, [editarId, lugaresListos]);
 
   useEffect(() => {
+    if (!nubeLista) return;
+    if (omitirGuardadoRef.current) { omitirGuardadoRef.current = false; return; }
     guardarPendientesGuardados(lista);
-  }, [lista]);
+  }, [lista, nubeLista]);
 
   useEffect(() => {
     const cerrarConEsc = (e) => {

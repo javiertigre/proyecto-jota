@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import html2canvas from 'html2canvas';
 import { api } from '../api.js';
 import Paginacion from './Paginacion.jsx';
 import Pendientes from './Pendientes.jsx';
-import { actualizarPendienteGuardado, leerPendientesGuardados } from '../data/pendientes.js';
+import { actualizarPendienteGuardado, leerPendientesGuardados, sincronizarPendientesCloud } from '../data/pendientes.js';
 
 const POR_PAGINA = 10;
 
@@ -196,6 +196,9 @@ export default function SolicitudesEntrega({ avisar }) {
   const [mostrarPendientes, setMostrarPendientes] = useState(false);
   const [versionPendientes, setVersionPendientes] = useState(0);
   const [pendienteEditarId, setPendienteEditarId] = useState('');
+  const [reporte, setReporte] = useState(null);
+  const [generandoImagenReporte, setGenerandoImagenReporte] = useState(false);
+  const reporteIframeRef = useRef(null);
 
   // Los pendientes viven en localStorage: refrescamos el listado cuando cambian.
   useEffect(() => {
@@ -205,6 +208,27 @@ export default function SolicitudesEntrega({ avisar }) {
     return () => {
       window.removeEventListener('jota-pendientes-actualizados', refrescar);
       window.removeEventListener('storage', refrescar);
+    };
+  }, []);
+
+  // Sincroniza los pendientes con la nube para que el celular vea los mismos datos que la web.
+  useEffect(() => {
+    let activo = true;
+    const sincronizar = () => {
+      sincronizarPendientesCloud().then(() => {
+        if (activo) setVersionPendientes((v) => v + 1);
+      });
+    };
+    sincronizar();
+    const id = setInterval(sincronizar, 30000);
+    const alVolver = () => { if (document.visibilityState === 'visible') sincronizar(); };
+    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener('focus', alVolver);
+    return () => {
+      activo = false;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener('focus', alVolver);
     };
   }, []);
 
@@ -941,75 +965,11 @@ export default function SolicitudesEntrega({ avisar }) {
         <button type="button" onclick="window.print()">Imprimir / Guardar PDF</button>
       </div>
     </body></html>`;
-    const urlReporte = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-    const w = window.open(urlReporte, '_blank');
-    if (!w) {
-      URL.revokeObjectURL(urlReporte);
-      avisar('error', 'Permite las ventanas emergentes para imprimir el reporte.');
-      return;
-    }
-    w.focus();
-
-    const iniciarReporte = () => {
-    URL.revokeObjectURL(urlReporte);
-    const botonImagen = w.document.getElementById('btn-imagen');
-    if (botonImagen) {
-      botonImagen.addEventListener('click', async () => {
-        const textoOriginal = botonImagen.textContent;
-        botonImagen.disabled = true;
-        botonImagen.textContent = 'Generando imagen...';
-        try {
-          const nodo = w.document.getElementById('reporte');
-          await Promise.all(Array.from(w.document.images).map((img) => {
-            if (img.complete) return Promise.resolve();
-            return new Promise((resolver) => {
-              img.onload = resolver;
-              img.onerror = resolver;
-            });
-          }));
-          const canvas = await html2canvas(nodo, {
-            scale: 2,
-            backgroundColor: '#ffffff',
-            useCORS: true,
-            logging: false
-          });
-          const blob = await new Promise((resolver, rechazar) => {
-            canvas.toBlob((b) => b ? resolver(b) : rechazar(new Error('No se pudo crear la imagen.')), 'image/png', 1);
-          });
-          const fechaArchivo = fechaFiltro || hoyISO();
-          const nombre = 'entregas-la-paz-' + fechaArchivo + '.png';
-          const archivo = new File([blob], nombre, { type: 'image/png' });
-          if (w.navigator.canShare && w.navigator.canShare({ files: [archivo] })) {
-            try {
-              await w.navigator.share({
-                files: [archivo],
-                title: 'Entregas Departamento de La Paz',
-                text: 'Reporte de Entregas Departamento de La Paz'
-              });
-              return;
-            } catch (err) {
-              if (err && err.name === 'AbortError') return;
-            }
-          }
-          const url = URL.createObjectURL(blob);
-          const enlace = w.document.createElement('a');
-          enlace.href = url;
-          enlace.download = nombre;
-          enlace.style.display = 'none';
-          w.document.body.appendChild(enlace);
-          enlace.click();
-          enlace.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 3000);
-        } catch (err) {
-          w.alert('No se pudo generar la imagen: ' + err.message);
-        } finally {
-          botonImagen.disabled = false;
-          botonImagen.textContent = textoOriginal;
-        }
-      });
-    }
-    };
-    w.addEventListener('load', iniciarReporte, { once: true });
+    setReporte({
+      titulo: 'Entregas Departamento de La Paz',
+      nombreArchivo: 'entregas-la-paz-' + (fechaFiltro || hoyISO()) + '.png',
+      html
+    });
   };
 
   const imprimirReporteInterior = () => {
@@ -1137,75 +1097,82 @@ export default function SolicitudesEntrega({ avisar }) {
         <button type="button" onclick="window.print()">Imprimir / Guardar PDF</button>
       </div>
     </body></html>`;
-    const urlReporte = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-    const w = window.open(urlReporte, '_blank');
-    if (!w) {
-      URL.revokeObjectURL(urlReporte);
-      avisar('error', 'Permite las ventanas emergentes para imprimir el reporte.');
-      return;
-    }
-    w.focus();
+    setReporte({
+      titulo: 'Entregas al Interior',
+      nombreArchivo: 'entregas-interior-' + (fechaFiltro || hoyISO()) + '.png',
+      html
+    });
+  };
 
-    const iniciarReporte = () => {
-    URL.revokeObjectURL(urlReporte);
-    const botonImagen = w.document.getElementById('btn-imagen');
-    if (botonImagen) {
-      botonImagen.addEventListener('click', async () => {
-        const textoOriginal = botonImagen.textContent;
-        botonImagen.disabled = true;
-        botonImagen.textContent = 'Generando imagen...';
-        try {
-          const nodo = w.document.getElementById('reporte');
-          await Promise.all(Array.from(w.document.images).map((img) => {
-            if (img.complete) return Promise.resolve();
-            return new Promise((resolver) => {
-              img.onload = resolver;
-              img.onerror = resolver;
-            });
-          }));
-          const canvas = await html2canvas(nodo, {
-            scale: 2,
-            backgroundColor: '#ffffff',
-            useCORS: true,
-            logging: false
-          });
-          const blob = await new Promise((resolver, rechazar) => {
-            canvas.toBlob((b) => b ? resolver(b) : rechazar(new Error('No se pudo crear la imagen.')), 'image/png', 1);
-          });
-          const fechaArchivo = fechaFiltro || hoyISO();
-          const nombre = 'entregas-interior-' + fechaArchivo + '.png';
-          const archivo = new File([blob], nombre, { type: 'image/png' });
-          if (w.navigator.canShare && w.navigator.canShare({ files: [archivo] })) {
-            try {
-              await w.navigator.share({
-                files: [archivo],
-                title: 'Entregas al Interior',
-                text: 'Reporte de Entregas al Interior'
-              });
-              return;
-            } catch (err) {
-              if (err && err.name === 'AbortError') return;
-            }
-          }
-          const url = URL.createObjectURL(blob);
-          const enlace = w.document.createElement('a');
-          enlace.href = url;
-          enlace.download = nombre;
-          enlace.style.display = 'none';
-          w.document.body.appendChild(enlace);
-          enlace.click();
-          enlace.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 3000);
-        } catch (err) {
-          w.alert('No se pudo generar la imagen: ' + err.message);
-        } finally {
-          botonImagen.disabled = false;
-          botonImagen.textContent = textoOriginal;
-        }
+  // ===== Visor de reportes dentro de la app (funciona también en celular) =====
+  const cerrarReporte = () => {
+    if (generandoImagenReporte) return;
+    setReporte(null);
+  };
+
+  const imprimirReporteActual = () => {
+    const iframe = reporteIframeRef.current;
+    try {
+      if (iframe && iframe.contentWindow) {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+        return;
+      }
+    } catch { /* usar aviso */ }
+    avisar('error', 'No se pudo abrir la impresión. Usa "Compartir / Descargar".');
+  };
+
+  const compartirReporteActual = async () => {
+    const iframe = reporteIframeRef.current;
+    if (!reporte || !iframe || !iframe.contentDocument) return;
+    setGenerandoImagenReporte(true);
+    try {
+      const doc = iframe.contentDocument;
+      const nodo = doc.getElementById('reporte');
+      if (!nodo) throw new Error('No se encontró el reporte.');
+      await Promise.all(Array.from(doc.images).map((img) => {
+        if (img.complete) return Promise.resolve();
+        return new Promise((resolver) => {
+          img.onload = resolver;
+          img.onerror = resolver;
+        });
+      }));
+      const canvas = await html2canvas(nodo, {
+        scale: 2,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+        logging: false
       });
+      const blob = await new Promise((resolver, rechazar) => {
+        canvas.toBlob((b) => b ? resolver(b) : rechazar(new Error('No se pudo crear la imagen.')), 'image/png', 1);
+      });
+      const archivo = new File([blob], reporte.nombreArchivo, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+        try {
+          await navigator.share({
+            files: [archivo],
+            title: reporte.titulo,
+            text: 'Reporte de ' + reporte.titulo
+          });
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      const enlace = document.createElement('a');
+      enlace.href = url;
+      enlace.download = reporte.nombreArchivo;
+      enlace.style.display = 'none';
+      document.body.appendChild(enlace);
+      enlace.click();
+      enlace.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (err) {
+      avisar('error', 'No se pudo generar la imagen: ' + err.message);
+    } finally {
+      setGenerandoImagenReporte(false);
     }
-    };
-    w.addEventListener('load', iniciarReporte, { once: true });
   };
 
   if (faltaTabla) {
@@ -1547,6 +1514,47 @@ export default function SolicitudesEntrega({ avisar }) {
             setVersionPendientes((v) => v + 1);
           }}
         />
+      )}
+
+      {reporte && (
+        <div className="reporte-overlay" role="dialog" aria-modal="true" aria-label={reporte.titulo}>
+          <div className="reporte-ventana">
+            <div className="reporte-barra">
+              <strong>📄 {reporte.titulo}</strong>
+              <div className="reporte-barra-botones">
+                <button
+                  type="button"
+                  className="reporte-btn reporte-btn-compartir"
+                  onClick={compartirReporteActual}
+                  disabled={generandoImagenReporte}
+                >
+                  {generandoImagenReporte ? '⏳ Generando...' : '📲 Compartir / Descargar'}
+                </button>
+                <button
+                  type="button"
+                  className="reporte-btn reporte-btn-imprimir"
+                  onClick={imprimirReporteActual}
+                >
+                  🖨️ Imprimir / PDF
+                </button>
+                <button
+                  type="button"
+                  className="reporte-btn reporte-btn-cerrar"
+                  onClick={cerrarReporte}
+                  disabled={generandoImagenReporte}
+                >
+                  ✕ Cerrar
+                </button>
+              </div>
+            </div>
+            <iframe
+              ref={reporteIframeRef}
+              className="reporte-iframe"
+              title={reporte.titulo}
+              srcDoc={reporte.html}
+            />
+          </div>
+        </div>
       )}
 
       {mostrarMensaje && (

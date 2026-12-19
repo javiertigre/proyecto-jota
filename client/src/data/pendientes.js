@@ -1,5 +1,7 @@
 // Datos reales de clientes con entregas pendientes (fuente: public/PENDIENTES.xlsx).
-// Se usan como registro inicial; las modificaciones se guardan en el navegador (localStorage).
+// Se usan como registro inicial; las modificaciones se guardan en el navegador (localStorage)
+// y se sincronizan en la nube para que la web y el celular vean los mismos datos.
+import { api } from '../api.js';
 export const PENDIENTES_INICIALES = [
   {"id":1,"nro":1,"nombre":"Mariza Vasquez Sandoval","celular":"76724020","codigo":"","ubicacion":"Bolsa Amarilla","deuda":27,"descripcion":"","detalle":[],"fechas":[],"total":null},
   {"id":2,"nro":2,"nombre":"Isabel Canaza","celular":"67147083","codigo":"","ubicacion":"Maletín","deuda":null,"descripcion":"","detalle":[],"fechas":[],"total":null},
@@ -79,15 +81,52 @@ export function leerPendientesGuardados() {
   return [];
 }
 
-// Guarda la lista de pendientes y avisa a la pantalla de Entregas para que
-// actualice el listado (los pendientes con lugar de entrega se muestran allí).
-export function guardarPendientesGuardados(lista) {
+// Guarda la lista de pendientes solo en este dispositivo y avisa a las pantallas.
+export function guardarPendientesLocal(lista) {
   try {
     localStorage.setItem(CLAVE_PENDIENTES_LS, JSON.stringify(lista || []));
   } catch { /* sin almacenamiento */ }
   try {
     window.dispatchEvent(new CustomEvent('jota-pendientes-actualizados'));
   } catch { /* sin window */ }
+}
+
+// Sube la lista completa de pendientes a la nube (para compartirla entre dispositivos).
+export async function subirPendientesCloud(lista) {
+  try {
+    await api.put('/api/pendientes', { pendientes: lista || [] });
+    return true;
+  } catch (e) {
+    console.warn('No se pudieron sincronizar los pendientes en la nube:', e && e.message);
+    return false;
+  }
+}
+
+// Guarda la lista de pendientes en el dispositivo y la sincroniza con la nube.
+// Avisa a la pantalla de Entregas para que actualice el listado
+// (los pendientes con lugar de entrega se muestran allí).
+export function guardarPendientesGuardados(lista) {
+  guardarPendientesLocal(lista);
+  subirPendientesCloud(lista);
+}
+
+// Trae los pendientes de la nube. Si aún no existen en la nube, sube la lista local.
+// Devuelve { lista, origen: 'nube' | 'local' }.
+export async function sincronizarPendientesCloud(listaLocal) {
+  const local = Array.isArray(listaLocal) ? listaLocal : leerPendientesGuardados();
+  try {
+    const r = await api.get('/api/pendientes');
+    const cloud = Array.isArray(r && r.pendientes) ? r.pendientes : null;
+    if (cloud && cloud.length) {
+      guardarPendientesLocal(cloud);
+      return { lista: cloud, origen: 'nube' };
+    }
+    if (local.length) await subirPendientesCloud(local);
+    return { lista: local, origen: 'local' };
+  } catch (e) {
+    console.warn('No se pudieron leer los pendientes de la nube:', e && e.message);
+    return { lista: local, origen: 'local' };
+  }
 }
 
 // Actualiza un pendiente guardado por id (por ejemplo, al marcarlo como Entregado

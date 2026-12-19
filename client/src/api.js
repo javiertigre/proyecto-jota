@@ -2403,6 +2403,72 @@ async function route(method, rawPath, body) {
     return { visitas: visitas || [] };
   }
 
+  // ----- Pendientes (lista compartida entre web y celular) -----
+  // Se guarda en la nube (bucket fotos / pendientes.json) para que todos los
+  // dispositivos vean los mismos clientes, lugares de entrega, pagos y estados.
+  let cachePendientesCloud = null;
+  let ultimoFetchPendientes = 0;
+
+  async function obtenerPendientesCloud(forzar = false) {
+    const ahora = Date.now();
+    if (!forzar && cachePendientesCloud && ahora - ultimoFetchPendientes < 1500) {
+      return cachePendientesCloud;
+    }
+    try {
+      const publicUrl = `${supabaseUrl}/storage/v1/object/public/fotos/pendientes.json?t=${ahora}`;
+      const res = await fetch(publicUrl, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json)) {
+          cachePendientesCloud = json;
+          ultimoFetchPendientes = ahora;
+          return cachePendientesCloud;
+        }
+      }
+    } catch { /* pasar al cliente de Supabase */ }
+    try {
+      const { data, error } = await supabase.storage.from('fotos').download('pendientes.json');
+      if (!error && data) {
+        const texto = await data.text();
+        const json = JSON.parse(texto || '[]');
+        if (Array.isArray(json)) {
+          cachePendientesCloud = json;
+          ultimoFetchPendientes = ahora;
+          return cachePendientesCloud;
+        }
+      }
+    } catch (e) {
+      console.warn('Leyendo pendientes.json de la nube:', e);
+    }
+    return cachePendientesCloud;
+  }
+
+  async function guardarPendientesCloud(lista) {
+    const datos = Array.isArray(lista) ? lista : [];
+    cachePendientesCloud = datos;
+    ultimoFetchPendientes = Date.now();
+    const blob = new Blob([JSON.stringify(datos)], { type: 'application/json' });
+    const { error } = await supabase.storage.from('fotos').upload('pendientes.json', blob, {
+      upsert: true,
+      cacheControl: '0',
+      contentType: 'application/json'
+    });
+    if (error) throw new Error('No se pudieron guardar los pendientes en la nube: ' + error.message);
+    return true;
+  }
+
+  if (method === 'GET' && path === '/api/pendientes') {
+    const pendientes = await obtenerPendientesCloud(true);
+    return { pendientes: Array.isArray(pendientes) ? pendientes : null };
+  }
+
+  if ((method === 'PUT' || method === 'POST') && path === '/api/pendientes') {
+    const { pendientes } = body || {};
+    if (!Array.isArray(pendientes)) throw new Error('Lista de pendientes inválida.');
+    await guardarPendientesCloud(pendientes);
+    return { ok: true, pendientes };
+  }
+
   throw new Error('Ruta no soportada: ' + method + ' ' + path);
 }
 
