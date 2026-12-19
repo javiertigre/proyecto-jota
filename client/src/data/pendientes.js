@@ -69,20 +69,79 @@ export const etiquetaEstado = (valor) => {
 
 // Clave de almacenamiento local donde se guardan los pendientes (compartida con el reporte de entregas).
 export const CLAVE_PENDIENTES_LS = 'jota_pendientes_v3';
-// Clave donde se guarda la fecha/hora del último cambio local (para saber si es más nuevo que la nube).
+// Clave donde se guarda la versión más alta de los pendientes locales.
 export const CLAVE_PENDIENTES_TS = 'jota_pendientes_actualizado_en';
-// Marca si este dispositivo tiene cambios que todavía no llegaron a la nube.
-export const CLAVE_PENDIENTES_SUBIR = 'jota_pendientes_cambios_sin_subir';
 
-// Devuelve la lista de pendientes guardada en el navegador (o [] si no hay / está dañada).
-export function leerPendientesGuardados() {
+const limpiar = (p) => {
+  const copia = { ...p };
+  delete copia._ts;
+  delete copia._eliminado;
+  return copia;
+};
+
+const normalizarEntrada = (p) => ({
+  ...p,
+  _ts: Number(p && p._ts) || 0,
+  _eliminado: !!(p && p._eliminado)
+});
+
+const estable = (v) => {
+  if (Array.isArray(v)) return '[' + v.map(estable).join(',') + ']';
+  if (v && typeof v === 'object') {
+    return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + estable(v[k])).join(',') + '}';
+  }
+  return JSON.stringify(v);
+};
+
+const iguales = (a, b) => estable(a) === estable(b);
+
+// Puntaje para migrar listas antiguas (sin versión por cliente): prefiere la entrada
+// con más información útil (entregado, deuda, lugar asignado, movimientos, etc.).
+const puntajeLegacy = (p) => {
+  if (!p || p._eliminado) return -1;
+  let s = 0;
+  const estado = String(p.estado || 'P').toUpperCase();
+  if (estado === 'E') s += 1000;
+  else if (estado === 'D') s += 500;
+  if (String(p.lugarEntrega || '').trim()) s += 200;
+  s += (Array.isArray(p.movimientos) ? p.movimientos.length : 0) * 10;
+  s += (Array.isArray(p.detalle) ? p.detalle.length : 0) * 5;
+  s += (Array.isArray(p.fechas) ? p.fechas.length : 0) * 2;
+  if (String(p.codigo || '').trim()) s += 3;
+  if (String(p.descripcion || '').trim()) s += 3;
+  if (p.total !== null && p.total !== undefined) s += 1;
+  return s;
+};
+
+function leerPendientesLocalFull() {
   try {
     const raw = localStorage.getItem(CLAVE_PENDIENTES_LS);
     if (!raw) return [];
     const data = JSON.parse(raw);
-    if (Array.isArray(data)) return data.filter((x) => x && typeof x === 'object');
+    if (Array.isArray(data)) {
+      return data.filter((x) => x && typeof x === 'object').map(normalizarEntrada);
+    }
   } catch { /* ignorar */ }
   return [];
+}
+
+function guardarLocalFull(full) {
+  const lista = Array.isArray(full) ? full : [];
+  const maxTs = lista.reduce((m, p) => Math.max(m, Number(p && p._ts) || 0), 0);
+  try {
+    localStorage.setItem(CLAVE_PENDIENTES_LS, JSON.stringify(lista));
+    localStorage.setItem(CLAVE_PENDIENTES_TS, String(maxTs));
+  } catch { /* sin almacenamiento */ }
+  try {
+    window.dispatchEvent(new CustomEvent('jota-pendientes-actualizados'));
+  } catch { /* sin window */ }
+}
+
+// Devuelve la lista activa de pendientes guardada en el navegador (sin eliminados ni metadatos).
+export function leerPendientesGuardados() {
+  return leerPendientesLocalFull()
+    .filter((p) => !p._eliminado)
+    .map(limpiar);
 }
 
 export function leerPendientesActualizadoEn() {
@@ -93,45 +152,76 @@ export function leerPendientesActualizadoEn() {
   }
 }
 
-export function leerPendientesSinSubir() {
-  try {
-    return localStorage.getItem(CLAVE_PENDIENTES_SUBIR) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function marcarPendientesSinSubir(valor) {
-  try {
-    if (valor) localStorage.setItem(CLAVE_PENDIENTES_SUBIR, '1');
-    else localStorage.removeItem(CLAVE_PENDIENTES_SUBIR);
-  } catch { /* sin almacenamiento */ }
-}
-
 // Guarda la lista de pendientes solo en este dispositivo y avisa a las pantallas.
-export function guardarPendientesLocal(lista, actualizadoEn) {
-  const tieneTs = actualizadoEn !== undefined && actualizadoEn !== null && actualizadoEn !== '';
-  const ts = tieneTs ? (Number(actualizadoEn) || 0) : Date.now();
-  try {
-    localStorage.setItem(CLAVE_PENDIENTES_LS, JSON.stringify(lista || []));
-    localStorage.setItem(CLAVE_PENDIENTES_TS, String(ts));
-  } catch { /* sin almacenamiento */ }
-  try {
-    window.dispatchEvent(new CustomEvent('jota-pendientes-actualizados'));
-  } catch { /* sin window */ }
+export function guardarPendientesLocal(lista) {
+  guardarLocalFull((Array.isArray(lista) ? lista : []).map(normalizarEntrada));
 }
 
-// Cola de subida: evita que dos guardados rápidos se suban en desorden y uno viejo
-// pise al más reciente en la nube. Si llegan varios cambios seguidos, solo sube el último.
+// Combina dos listas completas (locales y de la nube) cliente por cliente.
+// Cada cliente tiene su propia versión (_ts): gana la versión más alta, así dos
+// dispositivos que cambian clientes distintos no se pisan entre sí.
+function fusionarListas(localFull, cloudFull) {
+  const locales = Array.isArray(localFull) ? localFull.map(normalizarEntrada) : [];
+  const nube = Array.isArray(cloudFull) ? cloudFull.map(normalizarEntrada) : [];
+  const idsNube = new Set(nube.map((p) => String(p.id)));
+  const mapa = new Map();
+
+  const agregar = (item) => {
+    if (!item || item.id === undefined || item.id === null) return;
+    const id = String(item.id);
+    const prev = mapa.get(id);
+    if (!prev) {
+      mapa.set(id, item);
+      return;
+    }
+    if (item._ts > prev._ts) {
+      mapa.set(id, item);
+      return;
+    }
+    if (item._ts < prev._ts) return;
+    // Misma versión: en listas antiguas gana la más completa; si empatan,
+    // se elige de forma determinista para que todos los equipos converjan igual.
+    const sp = puntajeLegacy(prev);
+    const sn = puntajeLegacy(item);
+    if (sn > sp) {
+      mapa.set(id, item);
+    } else if (sn === sp && estable(limpiar(item)) > estable(limpiar(prev))) {
+      mapa.set(id, item);
+    }
+  };
+
+  nube.forEach(agregar);
+  locales.forEach((p) => {
+    const id = String(p.id);
+    // En listas antiguas sin versión, si la nube ya no tiene ese cliente es porque
+    // fue eliminado en otro dispositivo: no lo resucitamos.
+    if (!p._ts && nube.length && !idsNube.has(id)) return;
+    agregar(p);
+  });
+
+  return [...mapa.values()].sort((a, b) => {
+    const na = Number(a.id);
+    const nb = Number(b.id);
+    if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
+// Última lista conocida de la nube: sirve para no pisar cambios de otros equipos al guardar.
+let ultimaNubeFull = null;
+
+// Cola de subida: evita que dos guardados rápidos se suban en desorden.
 let colaSubida = Promise.resolve();
 let pendientePorSubir = null;
 let subidaFallida = false;
 
 // Sube la lista completa de pendientes a la nube (para compartirla entre dispositivos).
 export function subirPendientesCloud(lista, actualizadoEn) {
+  const datosLista = Array.isArray(lista) ? lista.map(normalizarEntrada) : [];
+  const ts = Number(actualizadoEn) || datosLista.reduce((m, p) => Math.max(m, p._ts || 0), 0);
   pendientePorSubir = {
-    pendientes: Array.isArray(lista) ? lista : [],
-    actualizadoEn: Number(actualizadoEn) || Date.now()
+    pendientes: datosLista,
+    actualizadoEn: ts
   };
   colaSubida = colaSubida.then(async () => {
     const datos = pendientePorSubir;
@@ -140,8 +230,6 @@ export function subirPendientesCloud(lista, actualizadoEn) {
     try {
       await api.put('/api/pendientes', datos);
       subidaFallida = false;
-      // Solo quitar la marca si no quedó otro cambio esperando subir.
-      if (!pendientePorSubir) marcarPendientesSinSubir(false);
       return true;
     } catch (e) {
       subidaFallida = true;
@@ -152,59 +240,98 @@ export function subirPendientesCloud(lista, actualizadoEn) {
   return colaSubida;
 }
 
+// Toma la lista activa que modificó el usuario, detecta qué clientes cambiaron o se
+// eliminaron, les asigna una versión nueva y la fusiona con la última lista de la nube.
+function prepararCambiosLocales(listaActiva) {
+  const anterior = leerPendientesLocalFull();
+  const base = fusionarListas(anterior, ultimaNubeFull || []);
+  const baseMap = new Map(base.map((p) => [String(p.id), p]));
+  const anteriorMap = new Map(anterior.map((p) => [String(p.id), p]));
+  let maxTs = base.reduce((m, p) => Math.max(m, p._ts || 0), 0);
+
+  const entrantes = (Array.isArray(listaActiva) ? listaActiva : [])
+    .filter((p) => p && typeof p === 'object' && p.id !== undefined && p.id !== null)
+    .map((p) => limpiar(p));
+  const idsEntrantes = new Set(entrantes.map((p) => String(p.id)));
+  const resultado = new Map();
+
+  entrantes.forEach((data) => {
+    const id = String(data.id);
+    const prev = baseMap.get(id);
+    if (!prev) {
+      maxTs += 1;
+      resultado.set(id, { ...data, _ts: maxTs, _eliminado: false });
+      return;
+    }
+    if (prev._eliminado || !iguales(limpiar(prev), data)) {
+      maxTs += 1;
+      resultado.set(id, { ...data, _ts: maxTs, _eliminado: false });
+    } else {
+      resultado.set(id, { ...prev, ...data, _ts: prev._ts, _eliminado: false });
+    }
+  });
+
+  base.forEach((prev) => {
+    const id = String(prev.id);
+    if (idsEntrantes.has(id)) return;
+    if (prev._eliminado) {
+      resultado.set(id, prev);
+      return;
+    }
+    // Solo marcamos como eliminado lo que este dispositivo ya conocía.
+    // Lo que vino solo de la nube y el usuario aún no había cargado se conserva.
+    if (anteriorMap.has(id)) {
+      maxTs += 1;
+      resultado.set(id, { id: prev.id, _ts: maxTs, _eliminado: true });
+    } else {
+      resultado.set(id, prev);
+    }
+  });
+
+  return [...resultado.values()].sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+}
+
 // Guarda la lista de pendientes en el dispositivo y la sincroniza con la nube.
 // Avisa a la pantalla de Entregas para que actualice el listado
 // (los pendientes con lugar de entrega se muestran allí).
 export function guardarPendientesGuardados(lista) {
-  // Versión lógica (no depende del reloj de la computadora/celular).
-  const ts = Math.max(leerPendientesActualizadoEn() + 1, 1);
-  guardarPendientesLocal(lista, ts);
-  marcarPendientesSinSubir(true);
-  subirPendientesCloud(lista, ts);
+  const full = prepararCambiosLocales(lista);
+  guardarLocalFull(full);
+  ultimaNubeFull = full;
+  const maxTs = full.reduce((m, p) => Math.max(m, p._ts || 0), 0);
+  subirPendientesCloud(full, maxTs);
 }
 
-const contarAsignados = (lista) => (Array.isArray(lista) ? lista : [])
-  .filter((p) => String(p && p.lugarEntrega || '').trim()).length;
-
-// Trae los pendientes de la nube. Si aún no existen en la nube, sube la lista local.
-// Si este dispositivo tiene cambios sin subir, conserva lo local y lo vuelve a subir.
-// Devuelve { lista, origen: 'nube' | 'local' }.
-export async function sincronizarPendientesCloud(listaLocal) {
+// Trae la nube, la fusiona cliente por cliente con lo local, guarda el resultado
+// y sube a la nube solo si hace falta. Devuelve la lista activa para la pantalla.
+export async function sincronizarPendientesCloud() {
   try { await colaSubida; } catch { /* ignorar */ }
-  const guardada = leerPendientesGuardados();
-  const local = Array.isArray(listaLocal) ? listaLocal : guardada;
-  const localTs = leerPendientesActualizadoEn();
-  const sinSubir = leerPendientesSinSubir();
+  const localFull = leerPendientesLocalFull();
   try {
     const r = await api.get('/api/pendientes');
-    const cloud = Array.isArray(r && r.pendientes) ? r.pendientes : null;
-    const cloudTs = Number(r && r.actualizadoEn) || 0;
-    if (cloud && cloud.length) {
-      // Los cambios locales sin subir siempre mandan. Si no hay cambios locales,
-      // la nube manda aunque el reloj de este equipo esté adelantado o atrasado.
-      const legacyLocalMejor = !cloudTs && !localTs && contarAsignados(local) > contarAsignados(cloud);
-      const localMasNuevo = local.length && (sinSubir || legacyLocalMejor);
-      if (localMasNuevo) {
-        const ts = Math.max(cloudTs + 1, localTs + 1, 1);
-        guardarPendientesLocal(local, ts);
-        marcarPendientesSinSubir(true);
-        subirPendientesCloud(local, ts);
-        return { lista: local, origen: 'local' };
-      }
-      guardarPendientesLocal(cloud, cloudTs);
-      marcarPendientesSinSubir(false);
-      return { lista: cloud, origen: 'nube' };
+    const cloudRaw = Array.isArray(r && r.pendientes) ? r.pendientes : [];
+    const cloudFull = cloudRaw.map(normalizarEntrada);
+    if (cloudFull.length) ultimaNubeFull = cloudFull;
+
+    const fusionada = fusionarListas(localFull, cloudFull);
+    const cambioNube = cloudFull.length === 0
+      ? fusionada.some((p) => !p._eliminado)
+      : !iguales(fusionada, cloudFull);
+
+    if (!iguales(fusionada, localFull)) {
+      guardarLocalFull(fusionada);
     }
-    if (local.length) {
-      const ts = Math.max(localTs + 1, 1);
-      guardarPendientesLocal(local, ts);
-      marcarPendientesSinSubir(true);
-      subirPendientesCloud(local, ts);
+    ultimaNubeFull = fusionada;
+    if (cambioNube) {
+      const maxTs = fusionada.reduce((m, p) => Math.max(m, p._ts || 0), 0);
+      subirPendientesCloud(fusionada, maxTs);
     }
-    return { lista: local, origen: 'local' };
+    const activa = fusionada.filter((p) => !p._eliminado).map(limpiar);
+    return { lista: activa, origen: cloudFull.length ? 'nube' : 'local' };
   } catch (e) {
     console.warn('No se pudieron leer los pendientes de la nube:', e && e.message);
-    return { lista: local, origen: 'local' };
+    const activa = localFull.filter((p) => !p._eliminado).map(limpiar);
+    return { lista: activa, origen: 'local' };
   }
 }
 
