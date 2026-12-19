@@ -106,8 +106,19 @@ const montoNumerico = (valor) => {
   return m ? Number(m[0]) : 0;
 };
 
+const esMontoNumerico = (valor) => {
+  const s = String(valor ?? '').trim().replace(',', '.');
+  return s !== '' && /^-?\d+(\.\d+)?$/.test(s);
+};
+
+const montoATexto = (valor) => {
+  if (typeof valor === 'number' && Number.isFinite(valor)) return String(valor);
+  const s = String(valor ?? '').trim().replace(',', '.');
+  return esMontoNumerico(s) ? s : '';
+};
+
 // Sumatoria de la columna "Deuda / Monto" de un cliente:
-// con pagos/movimientos suma cada monto; sin movimientos usa su deuda registrada.
+// con pagos/movimientos suma cada monto (respetando negativos); sin movimientos usa su deuda.
 const sumatoriaDeudaMonto = (x) => {
   const movs = Array.isArray(x.movimientos) ? x.movimientos : [];
   if (movs.length) return movs.reduce((acc, m) => acc + montoNumerico(m.valor), 0);
@@ -469,7 +480,7 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
       fechaCompra: aISO(x.fechaCompra),
       descripcion: x.descripcion || '',
       movimientos: (x.movimientos || []).map((m) => ({
-        valor: String(m.valor ?? ''),
+        valor: montoATexto(m.valor),
         fecha: aISO(m.fecha)
       }))
     });
@@ -499,11 +510,14 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
       const m = form.movimientos[i];
       const valorTxt = String(m.valor ?? '').trim();
       if (!valorTxt && !m.fecha) continue;
-      if (!valorTxt) { avisar('error', `Escribe el monto o detalle del pago ${i + 1}.`); return; }
+      if (!valorTxt) { avisar('error', `Escribe el monto numérico del pago ${i + 1}.`); return; }
       if (!m.fecha) { avisar('error', `Cada pago debe tener su fecha (pago ${i + 1}).`); return; }
-      const num = Number(valorTxt.replace(',', '.'));
+      if (!esMontoNumerico(valorTxt)) {
+        avisar('error', `El monto del pago ${i + 1} debe ser solo números (puede ser negativo).`);
+        return;
+      }
       movimientos.push({
-        valor: valorTxt !== '' && !Number.isNaN(num) && /^-?\d+([.,]\d+)?$/.test(valorTxt) ? num : valorTxt,
+        valor: Number(valorTxt.replace(',', '.')),
         fecha: m.fecha
       });
     }
@@ -890,9 +904,11 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                 {form.movimientos.map((m, idx) => (
                   <div className="pend-pago-fila" key={idx}>
                     <input
+                      type="number"
+                      step="any"
                       value={m.valor}
                       onChange={(e) => cambiarMovimiento(idx, 'valor', e.target.value)}
-                      placeholder="Monto o detalle (Ej: 33 o PAGO 100)"
+                      placeholder="Monto (ej: 33 o -33)"
                     />
                     <input
                       type="date"
