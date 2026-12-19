@@ -2289,10 +2289,25 @@ tr.fila-comprobada { background: #ecfdf5; }
   border-color: #bfdbfe;
   color: #1d4ed8;
 }
+.pend-tickets {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed #fcd34d;
+  align-items: center;
+}
+.pend-tickets-etiqueta {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #92400e;
+  text-transform: uppercase;
+  letter-spacing: .2px;
+}
 .pend-dato.pend-ticket {
   background: #fef3c7;
   border-color: #fde68a;
   color: #92400e;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 .pend-dato.pend-sin-fecha {
   background: #f8fafc;
@@ -2580,4 +2595,133 @@ tr.fila-comprobada { background: #ecfdf5; }
   .btn-pend-nuevo {
     width: 100%;
   }
+}
+
+/* ===== Pendientes en celular: tarjetas (la tabla ancha se oculta en pantallas pequeñas) ===== */
+.pend-cards { display: none; }
+
+/* ===== Ajustes generales para celular ===== */
+html { overflow-x: hidden; }
+.splash { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+@media (max-height: 640px) {
+  .splash { gap: 8px; padding: 12px; }
+  .splash-logo { width: clamp(120px, 34vh, 200px); }
+  .splash-marca { font-size: clamp(22px, 9vh, 48px); }
+  .splash-continuar { padding: 10px 28px; }
+}
+
+@media (max-width: 700px) {
+  .modal-entrega { max-height: 92vh; max-height: 92dvh; }
+  .modal-fondo { padding: 8px; }
+
+  /* Modal PENDIENTES a pantalla completa en celular */
+  .modal-fondo:has(.modal-pendientes) { padding: 0; }
+  .modal-pendientes {
+    max-width: 100%;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .modal-pendientes .modal-entrega-cabecera { padding: 10px 12px; }
+  .modal-pendientes .modal-entrega-cuerpo { padding: 10px 10px 24px; }
+  .modal-pendientes .modal-entrega-cabecera h2 { font-size: 17px; }
+
+  .pend-tabla-wrap { display: none; }
+  .pend-cards { display: flex; flex-direction: column; gap: 12px; }
+
+  .pend-card {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px;
+    box-shadow: var(--shadow);
+    min-width: 0;
+  }
+  .pend-card.con-color { border-color: rgba(15, 23, 42, .08); }
+  .pend-card-cab {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid rgba(15, 23, 42, .08);
+  }
+  .pend-card-titulo { min-width: 0; flex: 1; }
+  .pend-card-nro {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 800;
+    color: #64748b;
+    margin-bottom: 2px;
+  }
+  .pend-card-titulo .pend-nombre { font-size: 15px; overflow-wrap: anywhere; }
+  .pend-card-cab .pend-ubic { flex-shrink: 0; white-space: normal; text-align: center; }
+
+  .pend-card-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .pend-card-campo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .pend-card-ancho { grid-column: 1 / -1; }
+  .pend-card-etiqueta {
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--muted);
+  }
+  .pend-card .pend-select-lugar,
+  .pend-card .pend-select-estado {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .pend-card .pend-deuda { font-size: 15px; white-space: normal; }
+  .pend-card-movs { display: flex; flex-direction: column; gap: 6px; }
+  .pend-card-mov {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: rgba(255, 255, 255, .7);
+    border: 1px solid rgba(15, 23, 42, .08);
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+  .pend-card-mov .pend-fecha,
+  .pend-card-mov .pend-sin-fecha { white-space: nowrap; }
+  .pend-card .pend-desc { white-space: normal; }
+  .pend-card-acciones {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(15, 23, 42, .08);
+  }
+  .pend-card-acciones .btn-pend-editar { flex: 1; min-height: 42px; font-size: 13.5px; }
+  .pend-card-acciones .btn-pend-eliminar { min-height: 42px; width: 46px; }
+
+  .pend-barra { align-items: stretch; }
+  .pend-buscar, .btn-pend-nuevo { flex: 1 1 100%; width: 100%; }
+  .pend-form { grid-template-columns: 1fr; }
+  .pend-form-acciones { flex-direction: column-reverse; gap: 8px; }
+  .pend-form-acciones button { width: 100%; }
+  .pend-pago-fila { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px; }
+  .pend-pago-fila input { min-width: 0; }
+  .pend-vistas { flex-direction: column; }
+  .pend-vista { flex: 1 1 auto; }
+  .pend-total-pagos { flex-wrap: wrap; }
+  .pend-pie { flex-direction: column; align-items: stretch; }
+  .pend-pie-botones { flex-direction: column; }
+  .pend-pie-botones button { width: 100%; }
+  .pend-leyenda-colores { gap: 4px 10px; }
 }

@@ -83,6 +83,20 @@ const aISO = (txt) => {
 
 const formatoBs = (n) => 'Bs ' + Number(n || 0).toLocaleString('es-BO');
 
+// Pagos de un pendiente ordenados: primero los que no tienen fecha, luego por fecha ascendente.
+const movimientosOrdenados = (x) => (x.movimientos || [])
+  .map((m, i) => ({ ...m, _orden: i }))
+  .sort((a, b) => {
+    const fa = parsearFecha(a.fecha);
+    const fb = parsearFecha(b.fecha);
+    if (!fa && !fb) return a._orden - b._orden;
+    if (!fa) return -1;
+    if (!fb) return 1;
+    const da = `${fa.y}${String(fa.m).padStart(2, '0')}${String(fa.d).padStart(2, '0')}`;
+    const db = `${fb.y}${String(fb.m).padStart(2, '0')}${String(fb.d).padStart(2, '0')}`;
+    return da.localeCompare(db) || a._orden - b._orden;
+  });
+
 // Convierte el monto del pago en número (acepta 33, "33", "PAGO 100", "pago 140", etc.)
 const montoNumerico = (valor) => {
   if (typeof valor === 'number') return Number.isFinite(valor) ? valor : 0;
@@ -531,6 +545,164 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
   const ubicacionesFiltro = ['Bolsa Amarilla', 'Bolsa Azul', 'Maletín', 'Bici Morado', ...UBICACIONES_PENDIENTES]
     .filter((u, i, arr) => arr.indexOf(u) === i && conteoUbicacion[u]);
 
+  // Tarjeta de un pendiente para celular (reemplaza la tabla ancha en pantallas pequeñas).
+  const renderTarjeta = (x) => {
+    const cel = String(x.celular || '').replace(/\D/g, '');
+    const movs = movimientosOrdenados(x);
+    const tieneMovs = movs.length > 0;
+    const tieneDetalle = (x.detalle && x.detalle.length) || (x.fechas && x.fechas.length);
+    const ticketsDinamica = ticketsPendientesDe(x);
+    const colorFila = colorFilaPendiente(x, lugares);
+    const estiloTarjeta = colorFila
+      ? { background: colorFila.fondo, borderLeft: '5px solid ' + colorFila.solido }
+      : undefined;
+    const estiloDeuda = colorFila
+      ? { borderColor: colorFila.solido }
+      : undefined;
+    return (
+      <article
+        key={'card-' + x.id}
+        className={'pend-card' + (colorFila ? ' con-color' : '')}
+        style={estiloTarjeta}
+      >
+        <header className="pend-card-cab">
+          <div className="pend-card-titulo">
+            <span className="pend-card-nro">#{x.nro}</span>
+            <strong className="pend-nombre">{x.nombre}</strong>
+            {cel && (
+              <div className="pend-cel">
+                {cel.length >= 8 ? (
+                  <a href={`https://wa.me/591${cel}`} target="_blank" rel="noreferrer" title="Abrir WhatsApp">
+                    📱 {x.celular}
+                  </a>
+                ) : (
+                  <span>📱 {x.celular}</span>
+                )}
+              </div>
+            )}
+          </div>
+          <span className={'pend-ubic ' + claseUbicacion(x.ubicacion)}>{x.ubicacion || '—'}</span>
+        </header>
+
+        <div className="pend-card-grid">
+          <div className="pend-card-campo">
+            <span className="pend-card-etiqueta">Deuda / Monto</span>
+            <strong className="pend-deuda" style={estiloDeuda}>
+              {tieneMovs
+                ? (Number(x.deuda) > 0 ? formatoBs(x.deuda) : 'Sin deuda')
+                : (Number(x.deuda) > 0 ? formatoBs(x.deuda) : '—')}
+            </strong>
+          </div>
+
+          <div className="pend-card-campo">
+            <span className="pend-card-etiqueta">Estado</span>
+            <select
+              className={'pend-select-estado estado-' + normalizar(x.estado || 'P').slice(0, 1)}
+              value={x.estado || 'P'}
+              onChange={(e) => asignarEstado(x, e.target.value)}
+              title="Estado del pendiente"
+            >
+              {ESTADOS_PENDIENTES.map((e) => (
+                <option key={e.valor} value={e.valor}>{e.etiqueta}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="pend-card-campo pend-card-ancho">
+            <span className="pend-card-etiqueta">Lugar de entrega</span>
+            <select
+              className={'pend-select-lugar' + (x.lugarEntrega ? ' con-lugar' : '')}
+              value={valorLugar(x)}
+              onChange={(e) => asignarLugar(x, e.target.value)}
+              title="Lugar de entrega"
+            >
+              <option value="">— Seleccionar —</option>
+              {lugares.map((l, i) => (
+                <option key={l.id ?? i} value={String(i)}>
+                  {l.lugar}{l.ciudad ? ' — ' + l.ciudad : ''}
+                </option>
+              ))}
+              {x.lugarEntrega && !buscarLugar(x) && (
+                <option value={'texto:' + x.lugarEntrega}>{x.lugarEntrega}</option>
+              )}
+            </select>
+          </div>
+
+          <div className="pend-card-campo pend-card-ancho">
+            <span className="pend-card-etiqueta">{tieneMovs ? 'Fecha compra / pago' : 'Fecha compra / pago'}</span>
+            {tieneMovs ? (
+              <div className="pend-card-movs">
+                {movs.map((m, j) => (
+                  <div className="pend-card-mov" key={j}>
+                    <span className="pend-monto-mov">
+                      {typeof m.valor === 'number' ? formatoBs(m.valor) : m.valor}
+                    </span>
+                    {m.fecha
+                      ? <span className="pend-dato pend-fecha">📅 {fechaCorta(m.fecha)}</span>
+                      : <span className="pend-dato pend-sin-fecha">Sin fecha</span>}
+                  </div>
+                ))}
+              </div>
+            ) : x.fechaCompra ? (
+              <span className="pend-dato pend-fecha">🛒 {fechaCorta(x.fechaCompra)}</span>
+            ) : (
+              <span className="pend-sin-deuda">—</span>
+            )}
+          </div>
+
+          {(x.descripcion || tieneDetalle || ticketsDinamica.length > 0) && (
+            <div className="pend-card-campo pend-card-ancho">
+              <span className="pend-card-etiqueta">Descripción / detalle</span>
+              {x.descripcion && <span className="pend-desc">{x.descripcion}</span>}
+              {tieneDetalle && (
+                <div className="pend-detalle">
+                  {(x.detalle || []).map((d, i) => (
+                    <span key={i} className="pend-dato">
+                      {typeof d === 'number' ? formatoBs(d) : d}
+                    </span>
+                  ))}
+                  {(x.fechas || []).map((f, i) => (
+                    <span key={'f' + i} className="pend-dato pend-fecha" title={f}>
+                      📅 {fechaCorta(f)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {ticketsDinamica.length > 0 && (
+                <div className="pend-detalle pend-tickets">
+                  <span
+                    className="pend-tickets-etiqueta"
+                    title="Solo se muestran los números de tickets de dinámica en estado Pendiente (los entregados no aparecen)"
+                  >
+                    🎟️ Tickets pendientes:
+                  </span>
+                  {ticketsDinamica.map((t) => (
+                    <span
+                      key={t}
+                      className="pend-dato pend-ticket"
+                      title="Ticket de dinámica en estado Pendiente (sin entregar)"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <footer className="pend-card-acciones">
+          <button type="button" className="btn-pend-editar" onClick={() => editar(x)} title="Editar pendiente">
+            ✏️ Editar
+          </button>
+          <button type="button" className="btn-pend-eliminar" onClick={() => eliminar(x)} title="Eliminar pendiente">
+            🗑️
+          </button>
+        </footer>
+      </article>
+    );
+  };
+
   return (
     <div className="modal-fondo" onClick={onCerrar}>
       <div className="modal-entrega modal-pendientes" onClick={(e) => e.stopPropagation()}>
@@ -751,6 +923,10 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                 : 'No hay pendientes que coincidan con la búsqueda.'}
             </p>
           ) : (
+            <>
+            <div className="pend-cards">
+              {filtrados.map((x) => renderTarjeta(x))}
+            </div>
             <div className="pend-tabla-wrap">
               <table className="pend-tabla">
                 <thead>
@@ -769,19 +945,7 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                 <tbody>
                   {filtrados.flatMap((x) => {
                     const cel = String(x.celular || '').replace(/\D/g, '');
-                    // Ordena los pagos: primero los que no tienen fecha, luego por fecha ascendente.
-                    const movs = (x.movimientos || [])
-                      .map((m, i) => ({ ...m, _orden: i }))
-                      .sort((a, b) => {
-                        const fa = parsearFecha(a.fecha);
-                        const fb = parsearFecha(b.fecha);
-                        if (!fa && !fb) return a._orden - b._orden;
-                        if (!fa) return -1;
-                        if (!fb) return 1;
-                        const da = `${fa.y}${String(fa.m).padStart(2, '0')}${String(fa.d).padStart(2, '0')}`;
-                        const db = `${fb.y}${String(fb.m).padStart(2, '0')}${String(fb.d).padStart(2, '0')}`;
-                        return da.localeCompare(db) || a._orden - b._orden;
-                      });
+                    const movs = movimientosOrdenados(x);
                     const tieneMovs = movs.length > 0;
                     const tieneDetalle = (x.detalle && x.detalle.length) || (x.fechas && x.fechas.length);
                     const ticketsDinamica = ticketsPendientesDe(x);
@@ -896,11 +1060,20 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                         {ticketsDinamica.length > 0 && (
                           <div className="pend-detalle pend-tickets">
                             <span
-                              className="pend-dato pend-ticket"
-                              title="Tickets de dinámica en estado Pendiente (sin entregar)"
+                              className="pend-tickets-etiqueta"
+                              title="Solo se muestran los números de tickets de dinámica en estado Pendiente (los entregados no aparecen)"
                             >
-                              🎟️ Tickets pendientes: {ticketsDinamica.join(', ')}
+                              🎟️ Tickets pendientes:
                             </span>
+                            {ticketsDinamica.map((t) => (
+                              <span
+                                key={t}
+                                className="pend-dato pend-ticket"
+                                title="Ticket de dinámica en estado Pendiente (sin entregar)"
+                              >
+                                {t}
+                              </span>
+                            ))}
                           </div>
                         )}
                       </>
@@ -967,7 +1140,7 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                             : <span className="pend-sin-deuda">—</span>}
                         </td>
                         <td data-label="Descripción / detalle">
-                          {(x.descripcion || tieneDetalle) ? detalleExtra : <span className="pend-sin-deuda">—</span>}
+                          {(x.descripcion || tieneDetalle || ticketsDinamica.length > 0) ? detalleExtra : <span className="pend-sin-deuda">—</span>}
                         </td>
                         <td data-label="Acciones" className="pend-acciones">
                           {celdaAcciones}
@@ -978,6 +1151,7 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                 </tbody>
               </table>
             </div>
+            </>
           )}
 
           <div className="pend-pie">
