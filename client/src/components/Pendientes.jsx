@@ -106,6 +106,14 @@ const montoNumerico = (valor) => {
   return m ? Number(m[0]) : 0;
 };
 
+// Sumatoria de la columna "Deuda / Monto" de un cliente:
+// con pagos/movimientos suma cada monto; sin movimientos usa su deuda registrada.
+const sumatoriaDeudaMonto = (x) => {
+  const movs = Array.isArray(x.movimientos) ? x.movimientos : [];
+  if (movs.length) return movs.reduce((acc, m) => acc + montoNumerico(m.valor), 0);
+  return Number(x.deuda) || 0;
+};
+
 const claseUbicacion = (u) => {
   const n = normalizar(u);
   if (n.includes('bolsa') && n.includes('amarill')) return 'ub-amarilla';
@@ -625,6 +633,11 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                 )}
               </div>
             )}
+            {Number(x.deuda) > 0 && (
+              <div className="pend-total-cliente">
+                Sumatoria Total: {formatoBs(sumatoriaDeudaMonto(x))}
+              </div>
+            )}
           </div>
           <span className={'pend-ubic ' + claseUbicacion(x.ubicacion)}>{x.ubicacion || '—'}</span>
         </header>
@@ -1017,13 +1030,15 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
                             )}
                           </div>
                         )}
-                        {tieneMovs && (
+                        {Number(x.deuda) > 0 ? (
                           <div className="pend-total-cliente">
-                            {Number(x.deuda) > 0
-                              ? <>Deuda total: {formatoBs(x.deuda)}</>
-                              : 'Sin deuda'}
+                            Sumatoria Total: {formatoBs(sumatoriaDeudaMonto(x))}
                           </div>
-                        )}
+                        ) : tieneMovs ? (
+                          <div className="pend-total-cliente">
+                            Sin deuda
+                          </div>
+                        ) : null}
                       </>
                     );
 

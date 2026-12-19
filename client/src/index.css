@@ -2684,6 +2684,7 @@ html { overflow-x: hidden; }
     font-size: 14px;
   }
   .pend-card .pend-deuda { font-size: 15px; white-space: normal; }
+  .pend-card .pend-total-cliente { white-space: normal; margin-top: 4px; }
   .pend-card-movs { display: flex; flex-direction: column; gap: 6px; }
   .pend-card-mov {
     display: flex;
