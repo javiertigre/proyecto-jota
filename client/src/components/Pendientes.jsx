@@ -429,6 +429,16 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
     [form.movimientos]
   );
 
+  // Cliente que ya tiene el celular escrito en el formulario (se ignora el que se está editando).
+  const duplicadoCelular = useMemo(() => {
+    const cel = normalizarCelular(form.celular);
+    if (cel.length < 7) return null;
+    return lista.find(
+      (x) => String(x.id) !== String(editId) && normalizarCelular(x.celular) === cel
+    ) || null;
+  }, [form.celular, editId, lista]);
+  const modoDuplicado = !editId && Boolean(duplicadoCelular);
+
   const cambiar = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
   const abrirNuevo = () => {
@@ -437,11 +447,11 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
     setMostrarForm(true);
   };
 
-  function cerrarFormulario() {
+  const cerrarFormulario = () => {
     setEditId(null);
     setForm(formVacio);
     setMostrarForm(false);
-  }
+  };
 
   // Devuelve el lugar de entrega registrado que corresponde a un pendiente.
   // Primero por id; si es un registro antiguo sin id, por nombre.
@@ -502,8 +512,6 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
 
   const guardar = (e) => {
     e.preventDefault();
-    const nombre = form.nombre.trim();
-    if (!nombre) { avisar('error', 'Escribe el nombre del cliente.'); return; }
 
     const movimientos = [];
     for (let i = 0; i < form.movimientos.length; i++) {
@@ -521,6 +529,37 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
         fecha: m.fecha
       });
     }
+
+    // Mismo celular: no se crea otro registro. El cliente ya está registrado
+    // y se actualiza su fecha de compra, deuda y/o se agregan pagos a esa fila.
+    if (duplicadoCelular) {
+      const fila = duplicadoCelular.nro ?? duplicadoCelular.id;
+      if (editId) {
+        avisar('error', `Ese celular ya está registrado en la fila N° ${fila} (${duplicadoCelular.nombre}).`);
+        return;
+      }
+      const hayFecha = Boolean(form.fechaCompra);
+      const hayDeuda = String(form.deuda ?? '').trim() !== '';
+      const hayPagos = movimientos.length > 0;
+      if (!hayFecha && !hayDeuda && !hayPagos) {
+        avisar('error', `El cliente ya está registrado en la fila N° ${fila} (${duplicadoCelular.nombre}). Ingresa fecha de compra, deuda o un pago para actualizarlo.`);
+        return;
+      }
+      setLista(lista.map((x) => {
+        if (String(x.id) !== String(duplicadoCelular.id)) return x;
+        const actualizado = { ...x };
+        if (hayFecha) actualizado.fechaCompra = form.fechaCompra;
+        if (hayDeuda) actualizado.deuda = Number(form.deuda);
+        if (hayPagos) actualizado.movimientos = [...(x.movimientos || []), ...movimientos];
+        return actualizado;
+      }));
+      avisar('exito', `El cliente ya estaba registrado en la fila N° ${fila}. Se actualizó su registro.`);
+      cerrarFormulario();
+      return;
+    }
+
+    const nombre = form.nombre.trim();
+    if (!nombre) { avisar('error', 'Escribe el nombre del cliente.'); return; }
 
     let lugarEntrega = '';
     let lugarEntregaId = '';
@@ -827,13 +866,34 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
           </div>
 
           {mostrarForm && (
-            <form className="pend-form" onSubmit={guardar}>
-              <div className="pend-form-titulo full">
-                {editId ? '✏️ Editando pendiente' : '➕ Nuevo pendiente'}
-              </div>
+            <div className="pend-form-modal-fondo" onClick={cerrarFormulario} role="dialog" aria-modal="true">
+              <div className="pend-form-modal" onClick={(e) => e.stopPropagation()}>
+                <div className="pend-form-modal-cab">
+                  <div className="pend-form-titulo">
+                    {editId ? '✏️ Editando pendiente' : modoDuplicado ? '🔁 Cliente ya registrado' : '➕ Nuevo pendiente'}
+                  </div>
+                  <button type="button" className="modal-entrega-cerrar" onClick={cerrarFormulario} title="Cerrar formulario">✕</button>
+                </div>
+                <form className="pend-form" onSubmit={guardar}>
+                  {duplicadoCelular && (
+                <div className="full pend-aviso-duplicado">
+                  ⚠️ El cliente ya está registrado en la fila N° {duplicadoCelular.nro ?? duplicadoCelular.id}
+                  {' '}({duplicadoCelular.nombre}).
+                  {modoDuplicado
+                    ? ' No se creará un registro nuevo: puedes actualizar su fecha de compra, registrar deuda y agregar pagos.'
+                    : ' No puedes usar ese celular en otro registro.'}
+                </div>
+              )}
               <div>
                 <label>Nombre del cliente *</label>
-                <input name="nombre" value={form.nombre} onChange={cambiar} placeholder="Ej: Juana Perez" required />
+                <input
+                  name="nombre"
+                  value={modoDuplicado ? duplicadoCelular.nombre : form.nombre}
+                  onChange={cambiar}
+                  placeholder="Ej: Juana Perez"
+                  readOnly={modoDuplicado}
+                  required
+                />
               </div>
               <div>
                 <label>Celular</label>
@@ -841,55 +901,66 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
               </div>
               <div>
                 <label>Ubicación</label>
-                <select name="ubicacion" value={form.ubicacion} onChange={cambiar}>
+                <select
+                  name="ubicacion"
+                  value={modoDuplicado ? duplicadoCelular.ubicacion : form.ubicacion}
+                  onChange={cambiar}
+                  disabled={modoDuplicado}
+                >
                   {UBICACIONES_PENDIENTES.map((u) => <option key={u} value={u}>{u}</option>)}
                 </select>
               </div>
+              {!modoDuplicado && (
+                <div>
+                  <label>Estado</label>
+                  <select name="estado" value={form.estado} onChange={cambiar}>
+                    {ESTADOS_PENDIENTES.map((e) => (
+                      <option key={e.valor} value={e.valor}>{e.etiqueta}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
-                <label>Estado</label>
-                <select name="estado" value={form.estado} onChange={cambiar}>
-                  {ESTADOS_PENDIENTES.map((e) => (
-                    <option key={e.valor} value={e.valor}>{e.etiqueta}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label>Deuda (Bs)</label>
+                <label>{modoDuplicado ? 'Registrar deuda (Bs)' : 'Deuda (Bs)'}</label>
                 <input name="deuda" type="number" min="0" step="0.01" value={form.deuda} onChange={cambiar} placeholder="Opcional" />
               </div>
-              <div>
-                <label>Lugar de entrega</label>
-                <select
-                  name="lugarEntregaId"
-                  value={form.lugarEntregaId}
-                  onChange={(e) => setForm({ ...form, lugarEntregaId: e.target.value })}
-                >
-                  <option value="">— Seleccionar lugar —</option>
-                  {lugares.map((l, i) => (
-                    <option key={l.id ?? i} value={String(i)}>
-                      {l.lugar}{l.ciudad ? ' — ' + l.ciudad : ''}
-                    </option>
-                  ))}
-                  {String(form.lugarEntregaId).startsWith('texto:') && (
-                    <option value={form.lugarEntregaId}>{String(form.lugarEntregaId).slice(6)}</option>
+              {!modoDuplicado && (
+                <div>
+                  <label>Lugar de entrega</label>
+                  <select
+                    name="lugarEntregaId"
+                    value={form.lugarEntregaId}
+                    onChange={(e) => setForm({ ...form, lugarEntregaId: e.target.value })}
+                  >
+                    <option value="">— Seleccionar lugar —</option>
+                    {lugares.map((l, i) => (
+                      <option key={l.id ?? i} value={String(i)}>
+                        {l.lugar}{l.ciudad ? ' — ' + l.ciudad : ''}
+                      </option>
+                    ))}
+                    {String(form.lugarEntregaId).startsWith('texto:') && (
+                      <option value={form.lugarEntregaId}>{String(form.lugarEntregaId).slice(6)}</option>
+                    )}
+                  </select>
+                  {lugares.length === 0 && (
+                    <small className="hint">No hay lugares registrados. Créalos en Configuración → Lugares de Entrega.</small>
                   )}
-                </select>
-                {lugares.length === 0 && (
-                  <small className="hint">No hay lugares registrados. Créalos en Configuración → Lugares de Entrega.</small>
-                )}
-              </div>
+                </div>
+              )}
               <div>
-                <label>Fecha de compra / pago</label>
+                <label>{modoDuplicado ? 'Fecha de compra (actualizar)' : 'Fecha de compra / pago'}</label>
                 <input name="fechaCompra" type="date" value={form.fechaCompra} onChange={cambiar} />
               </div>
-              <div className="full">
-                <label>Descripción / observación</label>
-                <input name="descripcion" value={form.descripcion} onChange={cambiar} placeholder="Ej: Regalo, Cochabamba, pago pendiente..." />
-              </div>
+              {!modoDuplicado && (
+                <div className="full">
+                  <label>Descripción / observación</label>
+                  <input name="descripcion" value={form.descripcion} onChange={cambiar} placeholder="Ej: Regalo, Cochabamba, pago pendiente..." />
+                </div>
+              )}
 
               <div className="full pend-pagos">
                 <div className="pend-pagos-cabecera">
-                  <label>💵 Pagos / movimientos (cada pago debe tener su fecha)</label>
+                  <label>{modoDuplicado ? '💵 Agregar pago (se sumará a los pagos del cliente)' : '💵 Pagos / movimientos (cada pago debe tener su fecha)'}</label>
                   <button type="button" className="btn-pend-add-pago" onClick={agregarMovimiento}>
                     ➕ Agregar pago
                   </button>
@@ -932,10 +1003,12 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
               <div className="full pend-form-acciones">
                 <button type="button" className="btn-cancelar" onClick={cerrarFormulario}>Cancelar</button>
                 <button type="submit" className="btn-pend-guardar">
-                  {editId ? '💾 Guardar cambios' : '💾 Guardar pendiente'}
+                  {editId ? '💾 Guardar cambios' : modoDuplicado ? '💾 Actualizar registro' : '💾 Guardar pendiente'}
                 </button>
               </div>
-            </form>
+                </form>
+              </div>
+            </div>
           )}
 
           <div className="pend-vistas">
