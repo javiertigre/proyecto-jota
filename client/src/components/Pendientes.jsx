@@ -415,11 +415,6 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
     });
   }, [lista, busqueda, filtroUbicacion, soloDeuda, vista, ticketsPendientesPorCliente]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const modificado = useMemo(
-    () => JSON.stringify(lista) !== JSON.stringify(INICIALES),
-    [lista]
-  );
-
   const totalPagosForm = useMemo(
     () => form.movimientos.reduce((acc, m) => acc + montoNumerico(m.valor), 0),
     [form.movimientos]
@@ -639,13 +634,6 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
   const asignarEstado = (x, estado) => {
     setLista(lista.map((y) => (y.id === x.id ? { ...y, estado } : y)));
     avisar('exito', 'Estado actualizado: ' + etiquetaEstado(estado) + '.');
-  };
-
-  const restaurar = () => {
-    if (!window.confirm('¿Restaurar la lista original de PENDIENTES.xlsx? Se perderán los cambios guardados.')) return;
-    setLista(INICIALES);
-    cerrarFormulario();
-    avisar('exito', 'Lista original restaurada.');
   };
 
   const ubicacionesFiltro = ['Bolsa Amarilla', 'Bolsa Azul', 'Maletín', 'Bici Morado', ...UBICACIONES_PENDIENTES]
@@ -1306,11 +1294,6 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
           <div className="pend-pie">
             <span>Mostrando {filtrados.length} de {lista.length} pendientes</span>
             <div className="pend-pie-botones">
-              {modificado && (
-                <button type="button" className="btn-pend-restaurar" onClick={restaurar}>
-                  ↺ Restaurar lista original
-                </button>
-              )}
               <button type="button" className="btn-cancelar" onClick={onCerrar}>Cerrar</button>
             </div>
           </div>
