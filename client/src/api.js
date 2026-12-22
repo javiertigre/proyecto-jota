@@ -1088,6 +1088,78 @@ async function route(method, rawPath, body) {
     return { ok: true, estados };
   }
 
+  // Clientes a los que ya se les envió el mensaje de tickets por WhatsApp.
+  // Se guarda en la nube para que el pintado verde se vea en cualquier celular o PC.
+  const ARCHIVO_TICKETS_ENVIADOS = 'tickets_enviados_whatsapp.json';
+  let cacheTicketsEnviados = null;
+  let ultimoFetchTicketsEnviados = 0;
+
+  async function obtenerTicketsEnviadosCloud(forzar = false) {
+    const ahora = Date.now();
+    if (!forzar && cacheTicketsEnviados && ahora - ultimoFetchTicketsEnviados < 2000) {
+      return cacheTicketsEnviados;
+    }
+    try {
+      const publicUrl = `${supabaseUrl}/storage/v1/object/public/fotos/${ARCHIVO_TICKETS_ENVIADOS}?t=${ahora}`;
+      const res = await fetch(publicUrl, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json)) {
+          cacheTicketsEnviados = json.map(String);
+          ultimoFetchTicketsEnviados = ahora;
+          return cacheTicketsEnviados;
+        }
+      }
+    } catch {
+      // Ignorar y pasar al cliente de Supabase
+    }
+    try {
+      const { data, error } = await supabase.storage.from('fotos').download(ARCHIVO_TICKETS_ENVIADOS);
+      if (!error && data) {
+        const json = JSON.parse((await data.text()) || '[]');
+        if (Array.isArray(json)) {
+          cacheTicketsEnviados = json.map(String);
+          ultimoFetchTicketsEnviados = ahora;
+          return cacheTicketsEnviados;
+        }
+      }
+    } catch (e) {
+      console.warn('Leyendo tickets_enviados_whatsapp.json de la nube:', e);
+    }
+    return cacheTicketsEnviados || [];
+  }
+
+  async function guardarTicketsEnviadosCloud(claves) {
+    const actuales = await obtenerTicketsEnviadosCloud(true);
+    const unidos = [...new Set([...actuales.map(String), ...(claves || []).map(String)])];
+    cacheTicketsEnviados = unidos;
+    ultimoFetchTicketsEnviados = Date.now();
+    try {
+      const blob = new Blob([JSON.stringify(unidos)], { type: 'application/json' });
+      const { error } = await supabase.storage.from('fotos').upload(ARCHIVO_TICKETS_ENVIADOS, blob, {
+        upsert: true,
+        cacheControl: '0',
+        contentType: 'application/json'
+      });
+      if (error) throw error;
+    } catch (e) {
+      console.warn('Guardando tickets_enviados_whatsapp.json en la nube:', e);
+    }
+    return unidos;
+  }
+
+  if (method === 'GET' && path === '/api/dinamicas/tickets-enviados') {
+    const enviados = await obtenerTicketsEnviadosCloud(true);
+    return { ok: true, enviados };
+  }
+
+  if (method === 'POST' && path === '/api/dinamicas/tickets-enviados') {
+    const { clave, claves } = body || {};
+    const lista = Array.isArray(claves) ? claves : (clave ? [clave] : []);
+    const enviados = await guardarTicketsEnviadosCloud(lista);
+    return { ok: true, enviados };
+  }
+
   if (method === 'GET' && path === '/api/dinamicas') {
     const data = await traerTodas(() =>
       supabase.from('dinamicas').select('*').order('created_at', { ascending: false })

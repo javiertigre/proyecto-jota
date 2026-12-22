@@ -48,6 +48,21 @@ const obtenerEstadosEntregadosLocales = () => {
   }
 };
 
+const obtenerEnviadosTicketsLocales = () => {
+  try {
+    const lista = JSON.parse(localStorage.getItem(STORAGE_KEY_TICKETS_ENVIADOS) || '[]');
+    return Array.isArray(lista) ? lista.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+
+const guardarEnviadosTicketsLocales = (claves) => {
+  try {
+    localStorage.setItem(STORAGE_KEY_TICKETS_ENVIADOS, JSON.stringify([...new Set((claves || []).map(String))]));
+  } catch { }
+};
+
 const guardarEstadoEntregadoLocal = (id, estado) => {
   if (!id) return;
   try {
@@ -510,6 +525,17 @@ export default function Dinamicas({ avisar }) {
         }
       });
       guardarTodosEstadosEntregadosLocales(nuevoMapaLocal);
+
+      // 5. Sincronizar con la nube los clientes a los que ya se les envió tickets
+      // (así el pintado verde se ve también desde la web/PC aunque se haya enviado del celular)
+      const enviosRes = await api.post('/api/dinamicas/tickets-enviados', {
+        claves: obtenerEnviadosTicketsLocales()
+      }).catch(() => null);
+      if (enviosRes && Array.isArray(enviosRes.enviados)) {
+        const enviadosUnidos = [...new Set(enviosRes.enviados.map(String))];
+        guardarEnviadosTicketsLocales(enviadosUnidos);
+        setEnviadosTickets(new Set(enviadosUnidos));
+      }
 
       setLista(listaMapeada);
       setFaltaTabla(false);
@@ -977,11 +1003,11 @@ export default function Dinamicas({ avisar }) {
     setEnviadosTickets((prev) => {
       const next = new Set(prev);
       next.add(grupo.clave);
-      try {
-        localStorage.setItem(STORAGE_KEY_TICKETS_ENVIADOS, JSON.stringify([...next]));
-      } catch { }
+      guardarEnviadosTicketsLocales([...next]);
       return next;
     });
+    // Guardar también en la nube para que se refleje en otros dispositivos (celular / web)
+    api.post('/api/dinamicas/tickets-enviados', { clave: grupo.clave }).catch(() => { });
   };
 
   const normalizarTelefono = (tel) => String(tel || '').replace(/[^0-9]/g, '');
@@ -1022,7 +1048,12 @@ export default function Dinamicas({ avisar }) {
       const celular = String(x.celular_cliente || '').trim();
       const nombre = String(x.nombre_completo || '').trim();
       const tel = claveCelular(celular);
-      const clave = tel || (nombre.toLowerCase() + '|' + celular.toLowerCase());
+      // El estado "mensaje enviado" es propio de cada dinámica:
+      // una dinámica nueva empieza siempre en blanco, aunque el cliente ya haya
+      // recibido sus tickets en una dinámica anterior.
+      const dinamicaClave = String(x.dinamica_nombre || dinamicaElegida || '').trim().toLowerCase();
+      const identCliente = tel || (nombre.toLowerCase() + '|' + celular.toLowerCase());
+      const clave = dinamicaClave ? (dinamicaClave + '|' + identCliente) : identCliente;
 
       if (!mapa[clave]) {
         mapa[clave] = { clave, nombre, celular, tickets: [], ticketsVistos: new Set() };

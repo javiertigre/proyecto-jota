@@ -2849,6 +2849,30 @@ html { overflow-x: hidden; }
 .reporte-btn-imprimir { background: #f1f5f9; color: #0f172a; border-color: #cbd5e1; }
 .reporte-btn-cerrar { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
 .reporte-btn:disabled { opacity: .65; cursor: wait; }
+.reporte-editor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #fffbeb;
+  font-size: 12px;
+  font-weight: 800;
+  color: #78350f;
+}
+.reporte-editor input {
+  flex: 1 1 180px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #f3d19c;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #78350f;
+  background: #fff;
+  text-transform: uppercase;
+}
 .reporte-iframe {
   flex: 1;
   width: 100%;

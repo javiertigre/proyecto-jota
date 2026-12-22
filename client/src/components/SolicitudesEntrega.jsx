@@ -197,6 +197,7 @@ export default function SolicitudesEntrega({ avisar }) {
   const [versionPendientes, setVersionPendientes] = useState(0);
   const [pendienteEditarId, setPendienteEditarId] = useState('');
   const [reporte, setReporte] = useState(null);
+  const [textoElAltoReporte, setTextoElAltoReporte] = useState('');
   const [generandoImagenReporte, setGenerandoImagenReporte] = useState(false);
   const reporteIframeRef = useRef(null);
 
@@ -788,8 +789,8 @@ export default function SolicitudesEntrega({ avisar }) {
         lugar_entrega_id: l.id,
         tipo,
         destino: tipo === 'INT' ? (p.descripcion || l.ciudad || l.lugar || '—') : '',
-        estado: 'P',
-        observacion: '',
+        estado: String(p.estado || 'P').toUpperCase() === 'D' ? 'D' : 'P',
+        observacion: p.descripcion || '',
         esPendienteLista: true,
         lugarForzado: l
       });
@@ -819,7 +820,7 @@ export default function SolicitudesEntrega({ avisar }) {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-    const colores = { verde: '#bbf7d0', azul: '#bfdbfe', naranja: '#fed7aa' };
+    const colores = { verde: '#bbf7d0', azul: '#bfdbfe', naranja: '#fde047' };
     // La columna de Paquetería Zona Sur solo se muestra si hay entregas de ese punto.
     const hayZonaSur = datosReporte.some((r) => esZonaSur(r));
     const filas = datosReporte.map((r, i) => {
@@ -855,8 +856,6 @@ export default function SolicitudesEntrega({ avisar }) {
     const subLugarElAlto = esSabado ? 'CEIBO' : 'INFOCAL';
     const totalElAlto = datosReporte.filter((r) => ciudadReporte(r) === 'elalto').length;
     const totalLaPaz = datosReporte.filter((r) => ciudadReporte(r) === 'lapaz').length;
-    const totalObservaciones = datosReporte.filter((r) => String(r.observacion || '').trim()).length;
-    const totalDeudas = datosReporte.filter((r) => esDeuda(r)).length;
     const logoUrl = window.location.origin + '/JC.jpeg';
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENTREGAS DEPARTAMENTO DE LA PAZ</title><style>
       @page{size:A4 portrait;margin:14mm 13mm}
@@ -884,7 +883,7 @@ export default function SolicitudesEntrega({ avisar }) {
       thead th{background:#111827;color:#fff;font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
       thead .grupo-lugar{background:#b45309;border-color:#92400e;text-align:center;font-size:16px;letter-spacing:.18em;padding:12px 8px}
       thead .sub-lugar{background:#fef3c7;color:#78350f;text-align:center;border-color:#d97706;font-size:18px;letter-spacing:.14em;font-weight:800;padding:12px 8px}
-      thead .sub-lugar small{display:block;margin-top:3px;font-size:11px;letter-spacing:.16em;color:#92400e;font-weight:700}
+      thead .sub-lugar small{display:block;margin-top:3px;font-size:11px;letter-spacing:.16em;color:#92400e;font-weight:700;text-transform:uppercase}
       .col-n{width:52px;text-align:center;color:#6b7280;font-weight:700}
       .col-cliente{font-weight:600}
       thead .th-cliente{text-align:center;vertical-align:middle;font-size:15px;letter-spacing:.14em}
@@ -950,13 +949,11 @@ export default function SolicitudesEntrega({ avisar }) {
         <div class="dato"><span>El Alto</span><strong>${totalElAlto}</strong></div>
         <div class="dato"><span>La Paz</span><strong>${totalLaPaz}</strong></div>
         ${hayZonaSur ? `<div class="dato"><span>Zona Sur</span><strong>${datosReporte.filter((r) => ciudadReporte(r) === 'zonasur').length}</strong></div>` : ''}
-        <div class="dato"><span>Deudas</span><strong>${totalDeudas}</strong></div>
-        <div class="dato"><span>Observaciones</span><strong>${totalObservaciones}</strong></div>
       </div>
       <table>
         <thead>
           <tr><th rowspan="2" class="col-n">N°</th><th rowspan="2" class="col-cliente th-cliente">BELLIT@S</th><th colspan="${hayZonaSur ? 3 : 2}" class="grupo-lugar">LUGAR DE ENTREGA</th></tr>
-          <tr><th class="sub-lugar">EL ALTO<small>${subLugarElAlto}</small></th><th class="sub-lugar">LA PAZ</th>${hayZonaSur ? '<th class="sub-lugar">PAQUETERÍA<small>ZONA SUR</small></th>' : ''}</tr>
+          <tr><th class="sub-lugar">EL ALTO<small id="texto-el-alto">${escH(subLugarElAlto)}</small></th><th class="sub-lugar">LA PAZ</th>${hayZonaSur ? '<th class="sub-lugar">PAQUETERÍA<small>ZONA SUR</small></th>' : ''}</tr>
         </thead>
         <tbody>${filas}</tbody>
       </table>
@@ -965,7 +962,7 @@ export default function SolicitudesEntrega({ avisar }) {
           <span><i style="background:#bbf7d0"></i>Paquetería El Alto</span>
           <span><i style="background:#bfdbfe"></i>Paquetería La Paz</span>
           ${hayZonaSur ? '<span><i style="background:#bfdbfe"></i>Paquetería Zona Sur</span>' : ''}
-          <span><i style="background:#fed7aa"></i>Deuda u observación</span>
+          <span><i style="background:#fde047"></i>Deuda u observación</span>
         </div>
         <div class="generado">Documento generado automáticamente<br>Capricornio Detalles · JC</div>
       </div>
@@ -975,10 +972,12 @@ export default function SolicitudesEntrega({ avisar }) {
         <button type="button" onclick="window.print()">Imprimir / Guardar PDF</button>
       </div>
     </body></html>`;
+    setTextoElAltoReporte(subLugarElAlto);
     setReporte({
       titulo: 'Entregas Departamento de La Paz',
       nombreArchivo: 'entregas-la-paz-' + (fechaFiltro || hoyISO()) + '.png',
-      html
+      html,
+      editableElAlto: true
     });
   };
 
@@ -996,7 +995,7 @@ export default function SolicitudesEntrega({ avisar }) {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
     const filas = datosReporte.map((r) => {
-      const deudaFila = esDeuda(r) ? ' style="background:#fed7aa"' : '';
+      const deudaFila = esDeuda(r) ? ' style="background:#fde047"' : '';
       return `<tr${deudaFila}>
       <td class="col-cliente"${deudaFila}>${escH(nombreCortoReporte(r.cliente_nombre))}${r.esPendienteLista ? ' <span style="font-size:9px;color:#b45309;font-weight:800">PEND.</span>' : ''}</td>
       <td class="col-destino"${deudaFila}><strong>${escH(r.destino || '—')}</strong>${r.esPendienteLista && r.lugarForzado ? `<div style="font-size:10px;font-weight:600;color:#0f766e">${escH(r.lugarForzado.lugar || '')}</div>` : ''}</td>
@@ -1099,7 +1098,7 @@ export default function SolicitudesEntrega({ avisar }) {
         <tbody>${filas}</tbody>
       </table>
       <div class="pie">
-        <div style="font-size:10px;color:#6b7280 ">Capricornio Detalles · Envíos y entregas a nivel nacional<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="display:inline-block;width:16px;height:11px;border:1px solid #9ca3af;border-radius:2px;background:#fed7aa"></i>Deuda</span></div>
+        <div style="font-size:10px;color:#6b7280 ">Capricornio Detalles · Envíos y entregas a nivel nacional<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="display:inline-block;width:16px;height:11px;border:1px solid #9ca3af;border-radius:2px;background:#fde047"></i>Deuda</span></div>
         <div class="generado">Documento generado automáticamente<br>Capricornio Detalles · JC</div>
       </div>
       </main>
@@ -1108,10 +1107,12 @@ export default function SolicitudesEntrega({ avisar }) {
         <button type="button" onclick="window.print()">Imprimir / Guardar PDF</button>
       </div>
     </body></html>`;
+    setTextoElAltoReporte('');
     setReporte({
       titulo: 'Entregas al Interior',
       nombreArchivo: 'entregas-interior-' + (fechaFiltro || hoyISO()) + '.png',
-      html
+      html,
+      editableElAlto: false
     });
   };
 
@@ -1119,6 +1120,14 @@ export default function SolicitudesEntrega({ avisar }) {
   const cerrarReporte = () => {
     if (generandoImagenReporte) return;
     setReporte(null);
+  };
+
+  // Edita en vivo el texto que aparece debajo del título "EL ALTO" en el reporte.
+  const cambiarTextoElAlto = (valor) => {
+    setTextoElAltoReporte(valor);
+    const doc = reporteIframeRef.current?.contentDocument;
+    const nodo = doc?.getElementById('texto-el-alto');
+    if (nodo) nodo.textContent = valor;
   };
 
   const imprimirReporteActual = () => {
@@ -1558,6 +1567,19 @@ export default function SolicitudesEntrega({ avisar }) {
                 </button>
               </div>
             </div>
+            {reporte.editableElAlto && (
+              <div className="reporte-editor">
+                <label htmlFor="reporte-texto-elalto">✏️ Texto debajo de EL ALTO:</label>
+                <input
+                  id="reporte-texto-elalto"
+                  type="text"
+                  value={textoElAltoReporte}
+                  onChange={(e) => cambiarTextoElAlto(e.target.value)}
+                  maxLength={30}
+                  placeholder="Ej: INFOCAL"
+                />
+              </div>
+            )}
             <iframe
               ref={reporteIframeRef}
               className="reporte-iframe"
