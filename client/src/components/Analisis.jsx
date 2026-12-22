@@ -145,10 +145,24 @@ export default function Analisis({ fardos, avisar }) {
   const paginados = ordenados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
 
   const vendidos = ordenados.filter((p) => p.venta).length;
-  const totalVenta = ordenados.reduce((s, p) => s + (p.venta ? (Number(p.venta.precio_venta) || 0) : 0), 0);
+  // Total venta = total de depósitos/abonos del cliente + deuda pendiente (saldo).
+  // Así se refleja todo lo que el cliente paga y lo que aún debe por el producto vendido.
+  const totalVenta = ordenados.reduce((s, p) => {
+    if (!p.venta) return s;
+    const v = p.venta;
+    const deposito = Number(v.deposito_cliente) || 0;
+    const abonado = v.abonado != null
+      ? (Number(v.abonado) || 0)
+      : (v.pagos || []).reduce((sa, pg) => sa + (Number(pg.monto) || 0), 0);
+    const saldo = v.saldo != null
+      ? (Number(v.saldo) || 0)
+      : Math.max(0, (Number(v.precio_venta) || 0) - deposito - abonado);
+    return s + deposito + abonado + saldo;
+  }, 0);
   const totalRemate = ordenados.reduce((s, p) => s + (Number(p.precio_remate) || 0), 0);
   const totalFardo = Number(fardoSel?.valor_total_fardo) || ordenados.reduce((s, p) => s + (Number(p.precio) || 0), 0);
   const totalPrecios = ordenados.reduce((s, p) => s + (Number(p.precio) || 0), 0);
+  const ganancia = totalVenta - totalFardo;
   // Dashboard del fardo seleccionado
   const pctVendFardo = ordenados.length ? Math.round((vendidos / ordenados.length) * 100) : 0;
   const faltanFardo = Math.max(0, ordenados.length - vendidos);
@@ -185,6 +199,8 @@ export default function Analisis({ fardos, avisar }) {
       filas.push(['Total venta (Bs.)', Number(totalVenta.toFixed(2)), '', '', '']);
       fotos.push(null);
       filas.push(['Valor total del fardo (Bs.)', Number(totalFardo.toFixed(2)), '', '', '']);
+      fotos.push(null);
+      filas.push(['Ganancia (Bs.)', Number(ganancia.toFixed(2)), '', '', '']);
       fotos.push(null);
       await generarExcel({
         nombre: 'analisis_' + (fardoSel ? fardoSel.codigo_fardo : 'todos'),
@@ -351,6 +367,7 @@ export default function Analisis({ fardos, avisar }) {
             <div className="resumen-item"><span>Vendidos</span><strong>{vendidos} / {ordenados.length}</strong></div>
             <div className="resumen-item"><span>Total venta</span><strong>Bs. {totalVenta.toFixed(2)}</strong></div>
             <div className="resumen-item"><span>Total fardo</span><strong>Bs. {totalFardo.toFixed(2)}</strong></div>
+            <div className="resumen-item"><span>Ganancia</span><strong>Bs. {ganancia.toFixed(2)}</strong></div>
             <div className="resumen-item"><span>Total remate</span><strong>Bs. {totalRemate.toFixed(2)}</strong></div>
           </div>
 

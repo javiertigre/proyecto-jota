@@ -2158,15 +2158,32 @@ async function route(method, rawPath, body) {
     const d = (q.get('desde') || '').trim();
     const h = (q.get('hasta') || '').trim() || d;
     const estado = (q.get('estado') || '').trim();
-    if (!d) return { items: [], total_deposito: 0, total_venta: 0 };
+    if (!d) return { items: [], total_deposito: 0, total_venta: 0, total_deuda: 0, total_deposito_mas_deuda: 0 };
     let consulta = supabase
       .from('ventas').select('*').gte('fecha_venta', d).lte('fecha_venta', h);
     // '' = todos los estados; si viene un estado puntual (P, D, E, S) se filtra.
     if (estado && estado !== 'T') consulta = consulta.eq('estado', estado);
     const { data: ventas, error: vErr } = await consulta.order('fecha_venta').limit(1000);
     if (vErr) throw new Error(vErr.message);
-    if (!ventas || !ventas.length) return { items: [], total_deposito: 0, total_venta: 0 };
+    if (!ventas || !ventas.length) return { items: [], total_deposito: 0, total_venta: 0, total_deuda: 0, total_deposito_mas_deuda: 0 };
     const prodIds = [...new Set(ventas.map((v) => v.producto_id))];
+    // Abonos por venta para calcular la deuda pendiente (saldo) de cada venta.
+    // Se consulta en bloques para no exceder el largo de la URL con muchos IDs.
+    const ventaIds = ventas.map((v) => v.id);
+    let pagos = [];
+    for (let i = 0; i < ventaIds.length; i += 150) {
+      const pagosRes = await supabase
+        .from('pagos_venta').select('venta_id, monto').in('venta_id', ventaIds.slice(i, i + 150));
+      if (pagosRes.error) {
+        if (esFaltaTabla(pagosRes.error)) { pagos = []; break; }
+        throw new Error(pagosRes.error.message);
+      }
+      pagos = pagos.concat(pagosRes.data || []);
+    }
+    const mapaAbonado = {};
+    pagos.forEach((p) => {
+      mapaAbonado[p.venta_id] = redondear2((mapaAbonado[p.venta_id] || 0) + (Number(p.monto) || 0));
+    });
     const [{ data: prods }, { data: ubis }] = await Promise.all([
       supabase.from('productos_fardo').select('*').in('id', prodIds),
       supabase.from('ubicaciones').select('id, lugar, detalle').limit(500)
@@ -2184,6 +2201,8 @@ async function route(method, rawPath, body) {
     const items = ventas.map((v) => {
       const p = mapaP[v.producto_id] || {};
       const f = mapaF[p.fardo_id] || {};
+      const abonado = redondear2(mapaAbonado[v.id] || 0);
+      const deuda = calcularSaldo(v.precio_venta, v.deposito_cliente, abonado);
       return {
         fecha_venta: v.fecha_venta,
         codigo: p.nombre_foto || '',
@@ -2191,6 +2210,9 @@ async function route(method, rawPath, body) {
         precio_original: p.precio ?? '',
         precio_venta: v.precio_venta,
         deposito: v.deposito_cliente,
+        abonado,
+        deuda,
+        saldo: deuda,
         cliente: v.nombre_cliente || '',
         celular: v.celular_cliente || '',
         ciudad: v.ciudad || '',
@@ -2201,10 +2223,14 @@ async function route(method, rawPath, body) {
         foto_url: fotoUrl(p.foto_ruta)
       };
     });
+    const totalDeposito = redondear2(ventas.reduce((s, v) => s + (Number(v.deposito_cliente) || 0), 0));
+    const totalDeuda = redondear2(items.reduce((s, it) => s + (Number(it.deuda) || 0), 0));
     return {
       items,
-      total_deposito: ventas.reduce((s, v) => s + (Number(v.deposito_cliente) || 0), 0),
-      total_venta: ventas.reduce((s, v) => s + (Number(v.precio_venta) || 0), 0)
+      total_deposito: totalDeposito,
+      total_venta: redondear2(ventas.reduce((s, v) => s + (Number(v.precio_venta) || 0), 0)),
+      total_deuda: totalDeuda,
+      total_deposito_mas_deuda: redondear2(totalDeposito + totalDeuda)
     };
   }
 
