@@ -2163,9 +2163,32 @@ async function route(method, rawPath, body) {
       .from('ventas').select('*').gte('fecha_venta', d).lte('fecha_venta', h);
     // '' = todos los estados; si viene un estado puntual (P, D, E, S) se filtra.
     if (estado && estado !== 'T') consulta = consulta.eq('estado', estado);
-    const { data: ventas, error: vErr } = await consulta.order('fecha_venta').limit(1000);
+    const { data: ventasRaw, error: vErr } = await consulta.order('fecha_venta').limit(1000);
     if (vErr) throw new Error(vErr.message);
-    if (!ventas || !ventas.length) return { items: [], total_deposito: 0, total_venta: 0 };
+    let ventas = ventasRaw || [];
+    // Para el estado DEUDA solo mostrar ventas que aún tienen saldo pendiente
+    // (no las que ya fueron pagadas aunque hayan quedado marcadas con estado D).
+    if (estado === 'D' && ventas.length) {
+      const ventaIds = ventas.map((v) => v.id);
+      let pagos = [];
+      for (let i = 0; i < ventaIds.length; i += 150) {
+        const pagosRes = await supabase
+          .from('pagos_venta').select('venta_id, monto').in('venta_id', ventaIds.slice(i, i + 150));
+        if (pagosRes.error) {
+          if (esFaltaTabla(pagosRes.error)) { pagos = []; break; }
+          throw new Error(pagosRes.error.message);
+        }
+        pagos = pagos.concat(pagosRes.data || []);
+      }
+      const mapaAbonado = {};
+      pagos.forEach((p) => {
+        mapaAbonado[p.venta_id] = redondear2((mapaAbonado[p.venta_id] || 0) + (Number(p.monto) || 0));
+      });
+      ventas = ventas.filter((v) =>
+        calcularSaldo(v.precio_venta, v.deposito_cliente, mapaAbonado[v.id] || 0) > 0
+      );
+    }
+    if (!ventas.length) return { items: [], total_deposito: 0, total_venta: 0 };
     const prodIds = [...new Set(ventas.map((v) => v.producto_id))];
     const [{ data: prods }, { data: ubis }] = await Promise.all([
       supabase.from('productos_fardo').select('*').in('id', prodIds),
