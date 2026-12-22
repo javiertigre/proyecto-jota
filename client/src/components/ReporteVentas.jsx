@@ -17,8 +17,10 @@ const ESTADOS_REPORTE = [
 const compararCodigo = (a, b) =>
   String(a.codigo || '').localeCompare(String(b.codigo || ''), 'es', { numeric: true, sensitivity: 'base' });
 
-// Agrupa las ventas por tipo de fardo y ordena cada grupo por código
-const agruparPorFardo = (items) => {
+// Agrupa las ventas por tipo de fardo y ordena cada grupo por código.
+// Las deudas pagadas son los abonos (pagos_venta) registrados en el rango,
+// agrupados por el fardo del producto (los mismos que muestra Cobranza de deudas).
+const agruparPorFardo = (items, pagos = []) => {
   const mapa = new Map();
   (items || []).forEach((it) => {
     const fardo = it.fardo || 'Sin fardo';
@@ -26,25 +28,29 @@ const agruparPorFardo = (items) => {
     mapa.get(fardo).push(it);
   });
 
+  const deudasPagadasPorFardo = new Map();
+  (pagos || []).forEach((p) => {
+    const fardo = p.fardo || 'Sin fardo';
+    deudasPagadasPorFardo.set(
+      fardo,
+      (deudasPagadasPorFardo.get(fardo) || 0) + (Number(p.monto) || 0)
+    );
+  });
+
   return [...mapa.entries()]
     .sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'es', { numeric: true, sensitivity: 'base' }))
     .map(([fardo, ventas]) => {
       const ordenadas = [...ventas].sort(compararCodigo);
-      const deudaDe = (it) => {
-        if (it.deuda != null) return Number(it.deuda) || 0;
-        const precio = Number(it.precio_venta) || 0;
-        const deposito = Number(it.deposito) || 0;
-        const abonado = Number(it.abonado) || 0;
-        return Math.max(0, precio - deposito - abonado);
-      };
       const totalDeposito = ordenadas.reduce((s, it) => s + (Number(it.deposito) || 0), 0);
-      const totalDeuda = ordenadas.reduce((s, it) => s + deudaDe(it), 0);
+      // Solo deudas pagadas (abonos cobrados) en el rango para este fardo.
+      const totalDeudaPagada = deudasPagadasPorFardo.get(fardo) || 0;
       return {
         fardo,
         items: ordenadas,
         totalDeposito,
-        totalDeuda,
-        totalDepositoMasDeuda: totalDeposito + totalDeuda,
+        totalDeuda: totalDeudaPagada,
+        totalDeudaPagada,
+        totalDepositoMasDeuda: totalDeposito + totalDeudaPagada,
         totalVenta: ordenadas.reduce((s, it) => s + (Number(it.precio_venta) || 0), 0),
         totalOriginal: ordenadas.reduce((s, it) => s + (Number(it.precio_original) || 0), 0)
       };
@@ -65,7 +71,7 @@ export default function ReporteVentas({ avisar }) {
   const [pagosFaltaTabla, setPagosFaltaTabla] = useState(false);
   const [pagosError, setPagosError] = useState('');
 
-  const grupos = agruparPorFardo(items);
+  const grupos = agruparPorFardo(items, pagos);
   const totalOriginal = items.reduce((s, it) => s + (Number(it.precio_original) || 0), 0);
   // TOTAL DEPÓSITO = depósitos de las ventas + cobranza de deudas (abonos)
   const totalDepositoCobrado = (Number(totDep) || 0) + (Number(totCob) || 0);
@@ -117,7 +123,7 @@ export default function ReporteVentas({ avisar }) {
     grupos.forEach((g) => {
       filasDatos.push(['', '', 'FARDO: ' + g.fardo + ' · ' + g.items.length + ' venta' + (g.items.length === 1 ? '' : 's')
         + ' · Depósito: Bs ' + g.totalDeposito.toFixed(2)
-        + ' · Deudas: Bs ' + g.totalDeuda.toFixed(2)
+        + ' · Deudas pagadas: Bs ' + g.totalDeudaPagada.toFixed(2)
         + ' · Total depósito: Bs ' + g.totalDepositoMasDeuda.toFixed(2)]);
       g.items.forEach((it) => filasDatos.push([
         it.fecha_venta, it.codigo, it.fardo, it.precio_original, it.precio_venta ?? '',
@@ -125,7 +131,7 @@ export default function ReporteVentas({ avisar }) {
         it.ubicacion, it.observacion, it.fecha_entrega
       ]));
       filasDatos.push(['', '', 'SUBTOTAL ' + g.fardo, g.totalOriginal, g.totalVenta, g.totalDeposito,
-        'Deudas: Bs ' + g.totalDeuda.toFixed(2), 'Total depósito: Bs ' + g.totalDepositoMasDeuda.toFixed(2)]);
+        'Deudas pagadas: Bs ' + g.totalDeudaPagada.toFixed(2), 'Total depósito: Bs ' + g.totalDepositoMasDeuda.toFixed(2)]);
     });
 
     const filasCobranza = pagos.map((p) => [
@@ -171,12 +177,12 @@ export default function ReporteVentas({ avisar }) {
       const cabecera = '<tr class="grupo"><td colspan="13">📦 FARDO: ' + escH(g.fardo) +
         ' · ' + g.items.length + ' venta' + (g.items.length === 1 ? '' : 's') +
         ' · Depósito: Bs ' + escH(g.totalDeposito.toFixed(2)) +
-        ' · Deudas: Bs ' + escH(g.totalDeuda.toFixed(2)) +
+        ' · Deudas pagadas: Bs ' + escH(g.totalDeudaPagada.toFixed(2)) +
         ' · Total depósito: Bs ' + escH(g.totalDepositoMasDeuda.toFixed(2)) + '</td></tr>';
       const detalle = g.items.map(filaHtml).join('');
       const subtotal = '<tr class="subtot"><td colspan="3">SUBTOTAL ' + escH(g.fardo) + '</td>' +
         '<td>' + escH(g.totalOriginal) + '</td><td>' + escH(g.totalVenta) + '</td><td>' + escH(g.totalDeposito) + '</td>' +
-        '<td colspan="7">Deudas: Bs ' + escH(g.totalDeuda.toFixed(2)) +
+        '<td colspan="7">Deudas pagadas: Bs ' + escH(g.totalDeudaPagada.toFixed(2)) +
         ' · Total depósito: Bs ' + escH(g.totalDepositoMasDeuda.toFixed(2)) + '</td></tr>';
       return cabecera + detalle + subtotal;
     }).join('');
@@ -336,7 +342,7 @@ export default function ReporteVentas({ avisar }) {
                       <Fragment key={g.fardo}>
                         <tr style={{ background: '#fef3c7' }}>
                           <td colSpan="13" style={{ fontWeight: 800, color: '#713f12' }}>
-                            📦 FARDO: {g.fardo} · {g.items.length} venta{g.items.length === 1 ? '' : 's'} · Depósito: Bs {Number(g.totalDeposito).toFixed(2)} · Deudas: Bs {Number(g.totalDeuda).toFixed(2)} · Total depósito: Bs {Number(g.totalDepositoMasDeuda).toFixed(2)}
+                            📦 FARDO: {g.fardo} · {g.items.length} venta{g.items.length === 1 ? '' : 's'} · Depósito: Bs {Number(g.totalDeposito).toFixed(2)} · Deudas pagadas: Bs {Number(g.totalDeudaPagada).toFixed(2)} · Total depósito: Bs {Number(g.totalDepositoMasDeuda).toFixed(2)}
                           </td>
                         </tr>
                         {g.items.map((it, i) => (
@@ -362,8 +368,8 @@ export default function ReporteVentas({ avisar }) {
                           <td data-label="P. venta total">{g.totalVenta}</td>
                           <td data-label="Depósito total"><strong style={{ color: '#b45309' }}>Bs {Number(g.totalDeposito).toFixed(2)}</strong></td>
                           <td colSpan="7">
-                            Deudas: <strong style={{ color: '#b91c1c' }}>Bs {Number(g.totalDeuda).toFixed(2)}</strong>
-                            {' · '}Total depósito: <strong style={{ color: '#7e22ce' }}>Bs {Number(g.totalDepositoMasDeuda).toFixed(2)}</strong>
+                            Deudas pagadas: <strong style={{ color: '#7e22ce' }}>Bs {Number(g.totalDeudaPagada).toFixed(2)}</strong>
+                            {' · '}Total depósito: <strong style={{ color: '#b45309' }}>Bs {Number(g.totalDepositoMasDeuda).toFixed(2)}</strong>
                           </td>
                         </tr>
                       </Fragment>
