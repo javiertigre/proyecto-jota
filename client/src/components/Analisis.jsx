@@ -145,8 +145,9 @@ export default function Analisis({ fardos, avisar }) {
   const paginados = ordenados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
 
   const vendidos = ordenados.filter((p) => p.venta).length;
-  // Total venta = total de depósitos/abonos del cliente + deuda pendiente (saldo).
-  // Así se refleja todo lo que el cliente paga y lo que aún debe por el producto vendido.
+  // Total venta = depósitos iniciales de las ventas + deudas pagadas (abonos).
+  // Es el dinero efectivamente cobrado por las ventas del fardo, igual que
+  // "Total depósito" (depósito + deudas pagadas) en el reporte de ventas.
   const totalVenta = ordenados.reduce((s, p) => {
     if (!p.venta) return s;
     const v = p.venta;
@@ -154,10 +155,7 @@ export default function Analisis({ fardos, avisar }) {
     const abonado = v.abonado != null
       ? (Number(v.abonado) || 0)
       : (v.pagos || []).reduce((sa, pg) => sa + (Number(pg.monto) || 0), 0);
-    const saldo = v.saldo != null
-      ? (Number(v.saldo) || 0)
-      : Math.max(0, (Number(v.precio_venta) || 0) - deposito - abonado);
-    return s + deposito + abonado + saldo;
+    return s + deposito + abonado;
   }, 0);
   const totalRemate = ordenados.reduce((s, p) => s + (Number(p.precio_remate) || 0), 0);
   const totalFardo = Number(fardoSel?.valor_total_fardo) || ordenados.reduce((s, p) => s + (Number(p.precio) || 0), 0);
