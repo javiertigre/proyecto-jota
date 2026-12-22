@@ -28,6 +28,14 @@ const STORAGE_KEY_MENSAJE_TICKETS = 'dinamicas_mensaje_tickets_whatsapp';
 const MONTO_POR_TICKET = 40;
 
 const soloDigitos = (valor) => String(valor || '').replace(/[^0-9]/g, '');
+// Normaliza el nombre de la dinámica para comparar aunque cambien mayúsculas,
+// tildes, la ñ o espacios dobles (ej: "NAVIDEÑA" vs "navidena" vs "NAVIDEÑA ").
+const normalizarNombreDinamica = (v) => String(v || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .trim()
+  .toLowerCase()
+  .replace(/\s+/g, ' ');
 // Clave del celular: últimos 8 dígitos (ignora prefijos como 591 y formatos).
 const claveCelular = (valor) => {
   const d = soloDigitos(valor);
@@ -87,23 +95,37 @@ const eliminarEstadoEntregadoLocal = (id) => {
   } catch { }
 };
 
+// Interpreta el texto de n_ticket y devuelve todos los números.
+// Soporta "1-5", "1 - 5", "1 al 5", "#1-#5", "1, 2, 3", rangos con guion largo, etc.
+const parsearNumerosTickets = (texto) => {
+  const nums = [];
+  const s = String(texto || '')
+    .replace(/[–—−]/g, '-')
+    .replace(/N[°º]/gi, ' ');
+  const re = /(\d+)\s*(?:al|-)\s*(\d+)|(\d+)/gi;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (m[1] !== undefined && m[2] !== undefined) {
+      const ini = parseInt(m[1], 10);
+      const fin = parseInt(m[2], 10);
+      if (!isNaN(ini) && !isNaN(fin) && fin >= ini && fin - ini <= 100000) {
+        for (let n = ini; n <= fin; n++) nums.push(n);
+      }
+    } else if (m[3] !== undefined) {
+      const n = parseInt(m[3], 10);
+      if (!isNaN(n)) nums.push(n);
+    }
+  }
+  return nums;
+};
+
 const extraerNumerosDeRegistro = (rec) => {
   if (!rec) return [];
-  const nums = [];
+  let nums = [];
   if (rec.n_ticket && String(rec.n_ticket).trim()) {
-    const partes = String(rec.n_ticket).split(/[,;\s]+/).map((t) => t.trim()).filter(Boolean);
-    partes.forEach((p) => {
-      if (p.includes('-')) {
-        const trozos = p.split('-').map(Number);
-        if (trozos.length === 2 && !isNaN(trozos[0]) && !isNaN(trozos[1]) && trozos[1] >= trozos[0]) {
-          for (let n = trozos[0]; n <= trozos[1]; n++) nums.push(n);
-          return;
-        }
-      }
-      const num = Number(p);
-      if (!isNaN(num)) nums.push(num);
-    });
-  } else if (rec.numero_desde != null && rec.numero_hasta != null) {
+    nums = parsearNumerosTickets(rec.n_ticket);
+  }
+  if (nums.length === 0 && rec.numero_desde != null && rec.numero_hasta != null) {
     const a = Number(rec.numero_desde);
     const b = Number(rec.numero_hasta);
     if (!isNaN(a) && !isNaN(b) && b >= a) {
@@ -197,36 +219,15 @@ const desglosarTickets = (items) => {
     const estado = x.ticket_entregado || 'Pendiente';
 
     // 1. Usar n_ticket como fuente principal (lo que se ve en la lista)
-    if (x.n_ticket && String(x.n_ticket).trim()) {
-      const partes = String(x.n_ticket).split(/[,;\s]+/).map((t) => t.trim()).filter(Boolean);
-      partes.forEach((p) => {
-        if (p.includes('-')) {
-          const trozos = p.split('-');
-          if (trozos.length === 2) {
-            const ini = parseInt(trozos[0].trim(), 10);
-            const fin = parseInt(trozos[1].trim(), 10);
-            if (!isNaN(ini) && !isNaN(fin) && fin >= ini) {
-              for (let n = ini; n <= fin; n++) {
-                res.push({
-                  id: x.id,
-                  numero: n,
-                  numeroTexto: String(n).padStart(3, '0'),
-                  celular,
-                  cliente,
-                  dinamica,
-                  fecha,
-                  ticket_entregado: estado
-                });
-              }
-              return;
-            }
-          }
-        }
-        const num = parseInt(p, 10);
+    const numerosTexto = (x.n_ticket && String(x.n_ticket).trim())
+      ? parsearNumerosTickets(x.n_ticket)
+      : [];
+    if (numerosTexto.length > 0) {
+      numerosTexto.forEach((n) => {
         res.push({
           id: x.id,
-          numero: isNaN(num) ? 0 : num,
-          numeroTexto: isNaN(num) ? p : String(num).padStart(3, '0'),
+          numero: n,
+          numeroTexto: String(n).padStart(3, '0'),
           celular,
           cliente,
           dinamica,
@@ -237,7 +238,7 @@ const desglosarTickets = (items) => {
       return;
     }
 
-    // 2. Solo si n_ticket no está presente, usar numero_desde y numero_hasta
+    // 2. Si n_ticket no tiene números válidos, usar numero_desde y numero_hasta
     const tieneRango = x.numero_desde !== null && x.numero_desde !== undefined && x.numero_desde !== '' &&
       x.numero_hasta !== null && x.numero_hasta !== undefined && x.numero_hasta !== '';
     if (tieneRango) {
@@ -332,13 +333,14 @@ export default function Dinamicas({ avisar }) {
 
   // Dinámica activa elegida: el listado solo debe mostrar los números de esa dinámica.
   const dinamicaElegida = String(dinamicaSel || form.dinamica_nombre || '').trim();
+  const claveDinamicaElegida = normalizarNombreDinamica(dinamicaElegida);
   const listaDinamica = dinamicaElegida
-    ? (lista || []).filter((x) => String(x.dinamica_nombre || '').trim() === dinamicaElegida)
+    ? (lista || []).filter((x) => normalizarNombreDinamica(x.dinamica_nombre) === claveDinamicaElegida)
     : (lista || []);
 
   // Cabecera configurable de la dinámica elegida (texto del sorteo para las fichas)
   const valorDinamicaElegida = (valores || []).find(
-    (v) => String(v.nombre || '').trim() === dinamicaElegida
+    (v) => normalizarNombreDinamica(v.nombre) === claveDinamicaElegida
   );
   const cabeceraSorteo =
     (valorDinamicaElegida && String(valorDinamicaElegida.cabecera || '').trim()) ||
@@ -604,7 +606,9 @@ export default function Dinamicas({ avisar }) {
       document.removeEventListener('visibilitychange', alVolver);
     };
   }, []);
-  useEffect(() => { setPagina(1); }, [lista, dinamicaElegida, busquedaTicket, busquedaCelular, modoBusqueda]);
+  // Solo vuelve a la página 1 cuando cambian la dinámica o los filtros.
+  // No debe resetearse al actualizar el estado de un ticket (la lista cambia pero seguimos en la misma página).
+  useEffect(() => { setPagina(1); }, [dinamicaElegida, busquedaTicket, busquedaCelular, modoBusqueda]);
 
   const cambiar = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
@@ -1037,6 +1041,10 @@ export default function Dinamicas({ avisar }) {
     : (tieneFiltroCelular ? coincidenciasCelular : listaDinamica);
 
   const paginados = visibles.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const totalPaginas = Math.max(1, Math.ceil(visibles.length / POR_PAGINA));
+  useEffect(() => {
+    if (pagina > totalPaginas) setPagina(totalPaginas);
+  }, [pagina, totalPaginas]);
 
   // Clientes que tienen tickets, agrupados por celular para mostrar TODOS sus tickets en una sola fila
   const clientesConTickets = (() => {

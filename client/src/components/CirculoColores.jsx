@@ -13,7 +13,7 @@ const STORAGE_KEY_GANADOS = 'circulo_colores_ganados_clientes_v1';
 
 const soloDigitos = (v) => String(v || '').replace(/\D/g, '');
 const normalizarTexto = (v) =>
-  String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 // Identificador del cliente dentro de la ruleta: se usa el celular para que
 // un mismo cliente (aunque tenga varios números de boleto) no vuelva a salir.
@@ -89,9 +89,8 @@ export default function CirculoColores({
   const tickets = useMemo(() => {
     let items = listaDinamicas || [];
     if (dinamicaSel) {
-      items = items.filter((x) =>
-        String(x.dinamica_nombre || '').trim().toLowerCase() === String(dinamicaSel).trim().toLowerCase()
-      );
+      const claveSel = normalizarTexto(dinamicaSel);
+      items = items.filter((x) => normalizarTexto(x.dinamica_nombre) === claveSel);
     }
     if (soloPendientes) {
       items = items.filter((x) => (x.ticket_entregado || 'Pendiente') !== 'Entregado');
@@ -111,6 +110,18 @@ export default function CirculoColores({
       color: PALETA_COLORES[idx % PALETA_COLORES.length]
     }));
   }, [listaDinamicas, dinamicaSel, soloPendientes, desglosarTickets, ganadosSet]);
+
+  // Total real de tickets de la dinámica (incluye los de clientes que ya salieron),
+  // para poder mostrar "X disponibles de Y" y detectar faltantes.
+  const totalTicketsDinamica = useMemo(() => {
+    let items = listaDinamicas || [];
+    if (dinamicaSel) {
+      const claveSel = normalizarTexto(dinamicaSel);
+      items = items.filter((x) => normalizarTexto(x.dinamica_nombre) === claveSel);
+    }
+    // Aquí no aplicamos "Solo boletos Pendientes": este es el total real de la dinámica.
+    return desglosarTickets ? desglosarTickets(items).length : 0;
+  }, [listaDinamicas, dinamicaSel, desglosarTickets]);
 
   const totalTickets = tickets.length;
   const totalGanados = (ganadosPorDinamica[claveDinamica] || []).length;
@@ -677,7 +688,7 @@ export default function CirculoColores({
                 border: '1px solid #a7f3d0'
               }}
             >
-              🎟️ {totalTickets} en la ruleta{totalGanados > 0 ? ` · 🏆 ${totalGanados} cliente${totalGanados === 1 ? '' : 's'} ya salió` : ''}
+              🎟️ {totalTickets} en la ruleta{totalTicketsDinamica !== totalTickets ? ` de ${totalTicketsDinamica}` : ''}{totalGanados > 0 ? ` · 🏆 ${totalGanados} cliente${totalGanados === 1 ? '' : 's'} ya salió` : ''}
             </div>
           </div>
         </div>
