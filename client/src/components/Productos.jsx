@@ -81,6 +81,8 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
   const [mesSeleccionado, setMesSeleccionado] = useState(() => mesLocal());
   // Evita que se acumulen recargas silenciosas si la red está lenta.
   const recargaEnCurso = useRef(false);
+  // Punto de inicio del gesto táctil en el visor (para deslizar entre fotos).
+  const visorSwipe = useRef(null);
 
   const abrirVisor = (p, url) => {
     const imagenes = (Array.isArray(p.media) ? p.media : [])
@@ -726,7 +728,12 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
                       disabled={consultandoId === p.id}
                       title="Enviar la foto del producto por WhatsApp y preguntar si está disponible"
                     >
-                      {consultandoId === p.id ? '⏳ Preparando...' : '📲 Preguntar si está disponible'}
+                      {consultandoId === p.id ? '⏳ Preparando...' : (
+                        <>
+                          <span className="catalogo-txt-largo">📲 Preguntar si está disponible</span>
+                          <span className="catalogo-txt-corto">📲 Preguntar</span>
+                        </>
+                      )}
                     </button>
                     {esAdmin && (
                       <div className="catalogo-admin-acciones">
@@ -758,7 +765,20 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
           >
             ✕
           </button>
-          <div className="catalogo-visor-contenido" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="catalogo-visor-contenido"
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => { visorSwipe.current = e.touches[0] ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
+            onTouchEnd={(e) => {
+              const inicio = visorSwipe.current;
+              visorSwipe.current = null;
+              const t = e.changedTouches && e.changedTouches[0];
+              if (!inicio || !t) return;
+              const dx = t.clientX - inicio.x;
+              const dy = t.clientY - inicio.y;
+              if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) moverVisor(dx < 0 ? 1 : -1);
+            }}
+          >
             <img
               src={visor.imagenes[visor.indice].url}
               alt={visor.nombre}
