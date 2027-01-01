@@ -2383,8 +2383,10 @@ async function route(method, rawPath, body) {
 
   if (method === 'POST' && path === '/api/catalogo') {
     if (!body || typeof body.get !== 'function') throw new Error('Formato de envío inválido.');
+    const codigo = String(body.get('codigo') || '').trim();
     const nombre = String(body.get('nombre') || '').trim();
     const descripcion = String(body.get('descripcion') || '').trim();
+    if (!codigo) throw new Error('El código del producto es obligatorio.');
     if (!nombre) throw new Error('El nombre del producto es obligatorio.');
     const archivos = (body.getAll('media') || []).filter((f) => f && f.size > 0);
     if (!archivos.length) throw new Error('Sube al menos una imagen o video del producto.');
@@ -2397,6 +2399,7 @@ async function route(method, rawPath, body) {
       id: (globalThis.crypto && globalThis.crypto.randomUUID)
         ? globalThis.crypto.randomUUID()
         : (Date.now() + '-' + Math.random().toString(36).slice(2)),
+      codigo,
       nombre,
       descripcion,
       media,
@@ -2423,8 +2426,10 @@ async function route(method, rawPath, body) {
     }
 
     if (!body || typeof body.get !== 'function') throw new Error('Formato de envío inválido.');
+    const codigo = String(body.get('codigo') || '').trim();
     const nombre = String(body.get('nombre') || '').trim();
     const descripcion = String(body.get('descripcion') || '').trim();
+    if (!codigo) throw new Error('El código del producto es obligatorio.');
     if (!nombre) throw new Error('El nombre del producto es obligatorio.');
 
     let mantener = [];
@@ -2461,6 +2466,7 @@ async function route(method, rawPath, body) {
 
     const actualizado = {
       ...actual,
+      codigo,
       nombre,
       descripcion,
       media: [...conservados, ...nuevos],

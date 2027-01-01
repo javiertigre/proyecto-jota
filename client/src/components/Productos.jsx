@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 
-const formVacio = { nombre: '', descripcion: '' };
+const formVacio = { codigo: '', nombre: '', descripcion: '' };
 // Cada cuánto avanza automáticamente el carrusel (ms)
 const AUTO_AVANCE_MS = 5000;
 // Celular de Capricornio Detalles para consultas de productos.
@@ -9,7 +9,9 @@ const CELULAR_CONSULTAS = '77703484';
 
 const mensajeConsultaProducto = (p) => {
   const nombre = String(p?.nombre || 'este producto').trim();
-  return `Hola 👋, vi el producto *${nombre}* en el catálogo de Capricornio Detalles.\n\n¿Está disponible?`;
+  const codigo = String(p?.codigo || '').trim();
+  const referencia = codigo ? `*${nombre}* (Código: *${codigo}*)` : `*${nombre}*`;
+  return `Hola 👋, vi el producto ${referencia} en el catálogo de Capricornio Detalles.\n\n¿Está disponible?`;
 };
 
 function nombreDesdeArchivo(file) {
@@ -86,7 +88,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
       .map((m) => ({ url: m.url, id: m.id || m.url }));
     if (!imagenes.length) return;
     const indice = Math.max(0, imagenes.findIndex((m) => m.url === url));
-    setVisor({ nombre: p.nombre || 'Producto', imagenes, indice });
+    setVisor({ nombre: p.nombre || 'Producto', codigo: p.codigo || '', imagenes, indice });
   };
 
   const moverVisor = (delta) => {
@@ -255,7 +257,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
 
   const abrirEditar = (p) => {
     setEditId(p.id);
-    setForm({ nombre: p.nombre || '', descripcion: p.descripcion || '' });
+    setForm({ codigo: p.codigo || '', nombre: p.nombre || '', descripcion: p.descripcion || '' });
     setMediaExistente(Array.isArray(p.media) ? p.media : []);
     setArchivosNuevos([]);
     setModalAbierto(true);
@@ -295,6 +297,10 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
 
   const guardar = async (e, seguir = false) => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (!form.codigo.trim()) {
+      avisar('error', 'Escribe el código del producto.');
+      return;
+    }
     if (!form.nombre.trim()) {
       avisar('error', 'Escribe el nombre del producto.');
       return;
@@ -310,6 +316,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
     try {
       setGuardando(true);
       const fd = new FormData();
+      fd.append('codigo', form.codigo.trim());
       fd.append('nombre', form.nombre.trim());
       fd.append('descripcion', form.descripcion.trim());
       if (editId) {
@@ -703,6 +710,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
                 )}
 
                 <div className="catalogo-info">
+                  {p.codigo && <span className="catalogo-codigo">Código: {p.codigo}</span>}
                   <h3>{p.nombre || 'Producto'}</h3>
                   {p.descripcion ? (
                     <p className="catalogo-desc">{p.descripcion}</p>
@@ -757,7 +765,7 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
               className="catalogo-visor-img"
             />
             <div className="catalogo-visor-pie">
-              <strong>{visor.nombre}</strong>
+              <strong>{visor.nombre}{visor.codigo ? ' · Código: ' + visor.codigo : ''}</strong>
               {visor.imagenes.length > 1 && (
                 <span>{visor.indice + 1} / {visor.imagenes.length}</span>
               )}
@@ -778,13 +786,27 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
             <div className="modal-entrega-cabecera">
               <div>
                 <h2>{editId ? '✏️ Editar Producto' : '＋ Nuevo Producto'}</h2>
-                <p className="sub">Agrega el nombre, una descripción y las fotos o videos del producto.</p>
+                <p className="sub">Agrega el código, el nombre, una descripción y las fotos o videos del producto.</p>
               </div>
               <button type="button" className="modal-entrega-cerrar" onClick={cerrarModal} title="Cerrar ventana">✕</button>
             </div>
 
             <div className="modal-entrega-cuerpo">
               <form onSubmit={guardar}>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontWeight: 700, fontSize: 13, color: '#0f172a', marginBottom: 4, display: 'block' }}>
+                    Código del producto *
+                  </label>
+                  <input
+                    name="codigo"
+                    value={form.codigo}
+                    onChange={cambiar}
+                    placeholder="Ej: CJ-001"
+                    required
+                    autoFocus
+                  />
+                </div>
+
                 <div style={{ marginBottom: 12 }}>
                   <label style={{ fontWeight: 700, fontSize: 13, color: '#0f172a', marginBottom: 4, display: 'block' }}>
                     Nombre del producto *
@@ -795,7 +817,6 @@ export default function Productos({ esAdmin = false, avisar, modoPublico = false
                     onChange={cambiar}
                     placeholder="Ej: Vestido floral"
                     required
-                    autoFocus
                   />
                 </div>
 
