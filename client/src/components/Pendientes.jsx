@@ -355,6 +355,8 @@ export default function Pendientes({ onCerrar, avisar, editarId }) {
   const conteoUbicacion = useMemo(() => {
     const map = {};
     lista.forEach((x) => {
+      // Solo cuenta pendientes activos (los entregados no suman en los indicadores)
+      if ((x.estado || 'P') === 'E') return;
       const u = x.ubicacion || 'Sin ubicación';
       map[u] = (map[u] || 0) + 1;
     });
